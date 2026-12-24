@@ -1,0 +1,140 @@
+name: APKを公開
+
+# 「Run workflow」を押したときだけ動く。main の版が未公開なら Releases に載せる。
+# versionName に「-」が付く版（1.0.0-beta1 など）は実験版、付かない版は安定版になる。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 公開が必要か確認
+        id: plan
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          [ -n "$version" ] || { echo "::error::versionName を読み取れません"; exit 1; }
+          case "$version" in *-*) label=実験版 icon=🧪 ;; *) label=安定版 icon=🟢 ;; esac
+          tag="v$version"
+          apk="AnyoneMC-$version.apk"
+          # 既にタグがある版は、ブランチの先端ではなくタグの時点のコードから作る
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            git checkout -q --detach "refs/tags/$tag"
+          fi
+          exists=false
+          if assets=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/tmp/err); then
+            exists=true
+            if grep -qxF "$apk" <<<"$assets"; then
+              echo "::notice::$label $version は公開済みです。新しく公開するには versionName を上げてください"
+              exit 0
+            fi
+          elif ! grep -qi 'not found' /tmp/err; then
+            cat /tmp/err; exit 1
+          fi
+          {
+            echo "go=true"
+            echo "label=$label"
+            echo "icon=$icon"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "apk=$apk"
+            echo "exists=$exists"
+            echo "sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 署名鍵を準備
+        if: steps.plan.outputs.go == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Secrets の KEYSTORE_B64 と KEYSTORE_PASSWORD を登録してください"
+            exit 1
+          fi
+          base64 -di <<<"$KEYSTORE_B64" > "$RUNNER_TEMP/anyonemc.jks"
+          keytool -list -keystore "$RUNNER_TEMP/anyonemc.jks" -storepass:env KEYSTORE_PASSWORD -alias anyonemc >/dev/null \
+            || { echo "::error::署名鍵を開けません。登録した2つの値を確認してください"; exit 1; }
+          {
+            echo "RELEASE_STORE_FILE=$RUNNER_TEMP/anyonemc.jks"
+            echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "RELEASE_KEY_ALIAS=anyonemc"
+            echo "RELEASE_KEY_PASSWORD=$KEYSTORE_PASSWORD"
+          } > local.properties
+
+      - uses: actions/setup-java@v4
+        if: steps.plan.outputs.go == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: テストと APK の作成
+        if: steps.plan.outputs.go == 'true'
+        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+
+      - name: 署名と版を確認
+        if: steps.plan.outputs.go == 'true'
+        env:
+          # 導入済みのアプリを上書き更新できる鍵（証明書の SHA-256。秘密ではない）
+          CERT_SHA256: f24fbddd9377a5a6a165d7c2a6717616c9e8aa800d9cfa354cf8756be3f3b408
+          VERSION: ${{ steps.plan.outputs.version }}
+          APK: ${{ steps.plan.outputs.apk }}
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/release/*.apk "$RUNNER_TEMP/$APK"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/$APK" | tee /tmp/certs
+          grep -q "SHA-256 digest: $CERT_SHA256" /tmp/certs || { echo "::error::署名鍵が違います"; exit 1; }
+          "$tools/aapt2" dump badging "$RUNNER_TEMP/$APK" > /tmp/badging
+          grep -F "versionName='$VERSION'" /tmp/badging
+
+      - name: Releases に公開
+        if: steps.plan.outputs.go == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          APK: ${{ steps.plan.outputs.apk }}
+          LABEL: ${{ steps.plan.outputs.label }}
+          ICON: ${{ steps.plan.outputs.icon }}
+          EXISTS: ${{ steps.plan.outputs.exists }}
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EXISTS" = true ]; then
+            gh release upload "$TAG" "$RUNNER_TEMP/$APK"
+          else
+            if [ "$LABEL" = 安定版 ]; then
+              flags=(--latest)
+              intro="ふだん使う人はこちら。"
+            else
+              flags=(--prerelease)
+              intro="新機能を試す人向け。入れる前に、バックアップをアプリの外へ書き出してください。"
+            fi
+            changes=$(awk -v h="## [$VERSION]" 'index($0,h)==1{f=1;next} f&&(/^## \[/||/^---$/){exit} f' CHANGELOG.md)
+            printf '%s\n\n%s\n' "$intro" "$changes" > /tmp/notes.md
+            gh release create "$TAG" "$RUNNER_TEMP/$APK" --target "$SHA" --title "$ICON$LABEL $VERSION" --notes-file /tmp/notes.md "${flags[@]}"
+          fi
+          echo "### $ICON$LABEL $VERSION を公開しました" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

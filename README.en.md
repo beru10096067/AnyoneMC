@@ -24,8 +24,6 @@ JDK 21 and the Android SDK (platform 34, build-tools 34.0.0):
 ./gradlew testDebugUnitTest assembleRelease
 ```
 
-## Origin and license
+## License
 
-AnyoneMC is a modified version of [TinyMCServer](https://github.com/TinyMCServer/TinyMCServer) v1.4.9 (commit `e9967b6`), changed by beru10096067 since 2026-12-22. **It is not an official TinyMCServer release**; please do not report AnyoneMC issues to the original project.
-
-The original is by starclimber and the TinyMCServer contributors. Licensed under the [GNU AGPL v3.0](LICENSE), like the original. See [CHANGELOG.md](CHANGELOG.md) for the changes and [NOTICE](NOTICE) for bundled components.
+[GNU AGPL v3.0](LICENSE). An unofficial modified version of [TinyMCServer](https://github.com/TinyMCServer/TinyMCServer) v1.4.9 (starclimber and contributors), changed since 2026-12-22. [Changes](CHANGELOG.md) · [Bundled components](NOTICE)

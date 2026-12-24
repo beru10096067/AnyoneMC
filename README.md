@@ -58,11 +58,6 @@ JDK 21 と Android SDK（platform 34、build-tools 34.0.0）が必要です。
 署名鍵は `local.properties` の `RELEASE_STORE_FILE` / `RELEASE_STORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD` で指定します。なければ仮の鍵で署名します。
 GitHub で公開するときは、Secrets に `KEYSTORE_B64` と `KEYSTORE_PASSWORD` を登録し、Actions の「APKを公開」を実行します。
 
-## 元のプロジェクトとライセンス
+## ライセンス
 
-AnyoneMC は [TinyMCServer](https://github.com/TinyMCServer/TinyMCServer) v1.4.9（コミット `e9967b6`）を、beru10096067 が 2026-12-22 から改変したものです。**TinyMCServer の公式版ではありません。** AnyoneMC の不具合を元のプロジェクトへ報告しないでください。
-
-- ライセンスは元と同じ [GNU AGPL v3.0](LICENSE) です。
-- 元の作者は starclimber ほか TinyMCServer の開発者です。変更点は [CHANGELOG.md](CHANGELOG.md) にあります。
-- OpenJDK、frp、playit などの同梱部品の出どころとライセンスは [NOTICE](NOTICE) にあります。
-- コードの内部のパッケージ名 `dev.tinymcserver.app` は、元の修正を取り込みやすくするために残しています。
+[GNU AGPL v3.0](LICENSE)。[TinyMCServer](https://github.com/TinyMCServer/TinyMCServer) v1.4.9（starclimber ほか）を 2026-12-22 から改変した非公式版です。[変更点](CHANGELOG.md)・[同梱部品](NOTICE)

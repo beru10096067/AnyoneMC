@@ -266,5 +266,9 @@ fun TriggerEditScreen(nav: NavController, instanceId: String, triggerId: String?
 
 private fun summaryOf(c: TrCondition): String {
     if (c.params.isEmpty()) return ""
-    return " · " + c.params.entries.joinToString(" ") { (k, v) -> "$k=$v" }
+    val fields = TriggerSpecs.condition(c.type).fields.associateBy { it.key }
+    return " · " + c.params.entries.joinToString(" ") { (k, v) ->
+        val f = fields[k]
+        "${f?.let { t(it.label) } ?: k}=${if (f?.kind == "choice") t(v) else v}"
+    }
 }

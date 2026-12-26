@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import dev.tinymcserver.app.core.model.InstanceState
+import dev.tinymcserver.app.core.model.label
 import dev.tinymcserver.app.core.model.ServerInstance
 import dev.tinymcserver.app.core.server.ServerManager
 import dev.tinymcserver.app.core.storage.Paths
@@ -150,12 +151,13 @@ private fun InstanceCard(
 ) {
     val controller = remember(inst.id) { ServerManager.controller(ctx, inst) }
     val st by controller.state.collectAsState()
-    val (label, color) = when (st.state) {
-        InstanceState.RUNNING -> t("运行中") to Color(0xFF66BB6A)
-        InstanceState.STARTING -> t("启动中") to Color(0xFFFFA726)
-        InstanceState.STOPPING -> t("停止中") to Color(0xFFFFA726)
-        InstanceState.CRASHED -> t("已崩溃") to Color(0xFFEF5350)
-        InstanceState.STOPPED -> t("已停止") to MaterialTheme.colorScheme.onSurfaceVariant
+    val label = st.state.label()
+    val color = when (st.state) {
+        InstanceState.RUNNING -> Color(0xFF66BB6A)
+        InstanceState.STARTING -> Color(0xFFFFA726)
+        InstanceState.STOPPING -> Color(0xFFFFA726)
+        InstanceState.CRASHED -> Color(0xFFEF5350)
+        InstanceState.STOPPED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Card(
@@ -169,7 +171,7 @@ private fun InstanceCard(
                 Column(Modifier.weight(1f)) {
                     Text(inst.config.name, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "${inst.config.type.display} ${inst.config.mcVersion.ifBlank { "(未选版本)" }}",
+                        "${inst.config.type.display} ${inst.config.mcVersion.ifBlank { t("(未选版本)") }}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

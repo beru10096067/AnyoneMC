@@ -110,7 +110,7 @@ object TriggerSpecs {
         ActionSpec("command", "执行命令", listOf(FieldSpec("cmd", "命令（不带 /）", "text", ""))),
         ActionSpec("say", "广播消息", listOf(FieldSpec("text", "内容", "text", ""))),
         ActionSpec("tell", "私聊玩家", listOf(whoField, FieldSpec("text", "内容", "text", ""))),
-        ActionSpec("raw", "原始 JSON 消息", listOf(whoField, FieldSpec("json", "JSON", "longtext", "{\"text\":\"你好\"}"))),
+        ActionSpec("raw", "原始 JSON 消息", listOf(whoField, FieldSpec("json", "JSON", "longtext", "{\"text\":\"Hello\"}"))),
         ActionSpec(
             "title", "主标题",
             listOf(

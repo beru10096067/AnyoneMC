@@ -248,7 +248,7 @@ object TriggerEngine {
                 val ok = runAction(tr, s, a, vars, depth)
                 val ms = System.currentTimeMillis() - started
                 if (!ok && a.onFailure.isNotEmpty()) {
-                    log(s, "${tr.name} | 动作失败：${TriggerSpecs.actionLabel(a.type)} (${ms}ms)")
+                    log(s, t("%s | 动作失败：%s (%sms)", tr.name, t(TriggerSpecs.actionLabel(a.type)), ms))
                     runActions(tr, s, a.onFailure, vars, depth + 1)
                 } else if (ok && a.onSuccess.isNotEmpty()) {
                     runActions(tr, s, a.onSuccess, vars, depth + 1)

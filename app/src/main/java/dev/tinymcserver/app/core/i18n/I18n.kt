@@ -7,6 +7,7 @@ import java.util.Locale
 /** 应用支持的界面语言。 */
 enum class AppLanguage(val code: String, val displayName: String) {
     ZH("zh", "简体中文"),
+    JA("ja", "日本語"),
     EN("en", "English"),
     FR("fr", "Français"),
     ES("es", "Español"),
@@ -27,6 +28,7 @@ enum class AppLanguage(val code: String, val displayName: String) {
 object I18n {
     private const val PREF = "tinymc_settings"
     private const val KEY_LANG = "language"
+    private const val KEY_JA_CHECKED = "language_ja_checked"
 
     @Volatile
     private var table: Map<String, String> = emptyMap()
@@ -42,7 +44,12 @@ object I18n {
     /** 在 Application/Activity 启动早期调用，保证首帧即为目标语言。 */
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-        val saved = AppLanguage.fromCode(prefs.getString(KEY_LANG, null))
+        var saved = AppLanguage.fromCode(prefs.getString(KEY_LANG, null))
+        // 日本語がなかった版は、日本語の端末でも初回起動時に英語を保存していた。更新後の最初の1回だけ選び直す
+        if (!prefs.getBoolean(KEY_JA_CHECKED, false)) {
+            if (saved == AppLanguage.EN && detectSystemLanguage() == AppLanguage.JA) saved = null
+            prefs.edit().putBoolean(KEY_JA_CHECKED, true).apply()
+        }
         val lang = saved ?: detectSystemLanguage()
         apply(lang)
         if (saved == null) prefs.edit().putString(KEY_LANG, lang.code).apply()
@@ -53,6 +60,7 @@ object I18n {
         val c = Locale.getDefault().language.lowercase(Locale.ROOT)
         return when {
             c.startsWith("zh") -> AppLanguage.ZH
+            c.startsWith("ja") -> AppLanguage.JA
             c.startsWith("fr") -> AppLanguage.FR
             c.startsWith("es") -> AppLanguage.ES
             c.startsWith("ru") -> AppLanguage.RU
@@ -71,6 +79,7 @@ object I18n {
         current = lang
         table = when (lang) {
             AppLanguage.ZH -> emptyMap()
+            AppLanguage.JA -> JA_TABLE
             AppLanguage.EN -> EN_TABLE
             AppLanguage.FR -> FR_TABLE
             AppLanguage.ES -> ES_TABLE

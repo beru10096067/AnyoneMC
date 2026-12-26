@@ -124,9 +124,9 @@ class ServerService : Service() {
     private fun createChannel() {
         val nm = getSystemService(NotificationManager::class.java)
         val ch = NotificationChannel(
-            CHANNEL_ID, getString(R.string.notif_channel_name),
+            CHANNEL_ID, t("服务器运行状态"),
             NotificationManager.IMPORTANCE_LOW
-        ).apply { description = getString(R.string.notif_channel_desc) }
+        ).apply { description = t("显示正在运行的 Minecraft 服务端状态") }
         nm.createNotificationChannel(ch)
     }
 

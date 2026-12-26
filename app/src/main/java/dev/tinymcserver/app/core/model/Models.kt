@@ -101,6 +101,15 @@ enum class JitPreset(val key: String, private val displayZh: String, private val
 
 enum class InstanceState { STOPPED, STARTING, RUNNING, STOPPING, CRASHED }
 
+/** 画面に出す状態の名前 */
+fun InstanceState.label(): String = when (this) {
+    InstanceState.RUNNING -> t("运行中")
+    InstanceState.STARTING -> t("启动中")
+    InstanceState.STOPPING -> t("停止中")
+    InstanceState.CRASHED -> t("已崩溃")
+    InstanceState.STOPPED -> t("已停止")
+}
+
 /** 实例配置（可序列化持久化） */
 @Serializable
 data class InstanceConfig(

@@ -49,6 +49,7 @@ import dev.tinymcserver.app.core.frp.FrpManager
 import dev.tinymcserver.app.core.frp.FrpState
 import dev.tinymcserver.app.core.frp.FrpStore
 import dev.tinymcserver.app.core.frp.FrpTunnel
+import dev.tinymcserver.app.core.i18n.isFailureLine
 import dev.tinymcserver.app.core.i18n.t
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -190,7 +191,7 @@ fun FrpConsoleScreen(nav: NavController, id: String) {
                         items(rt.log) { line ->
                             Text(
                                 line,
-                                color = if (line.contains("error", true) || line.contains("失败"))
+                                color = if (line.contains("error", true) || isFailureLine(line))
                                     Color(0xFFFF6E6E) else Color(0xFFD0D0D0),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,

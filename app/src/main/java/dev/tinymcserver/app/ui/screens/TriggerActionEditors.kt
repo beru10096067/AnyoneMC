@@ -91,7 +91,7 @@ fun FieldsForm(
     fields.forEach { f ->
         val v = values[f.key] ?: f.def
         when (f.kind) {
-            "choice" -> SelectField(f.label, f.choices, v.ifBlank { f.def }, onSelect = { onChange(f.key, it) })
+            "choice" -> SelectField(f.label, f.choices, v.ifBlank { f.def }, onSelect = { onChange(f.key, it) }, display = { t(it) })
             "who" -> WhoField(f.label, v.ifBlank { f.def }) { onChange(f.key, it) }
             "longtext" -> OutlinedTextField(
                 value = v,

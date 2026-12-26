@@ -76,7 +76,7 @@ fun FirstRunNoticeScreen(onConfirm: () -> Unit) {
 
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 NoticeSection(t("简介"))
-                NoticePara(t("AnyoneMC 是一款运行在 Android 手机上的 Minecraft Java 版服务端启动器。内置精简版 OpenJDK，不需要 root，也不依赖 Termux。创建实例、下载服务端、进入控制台、安装插件和数据包、备份与清理、frp 公网联机都在同一个应用里完成。界面支持六种语言，分享日志会自动隐去玩家 IP 与 UUID；Vanilla / Paper / Purpur / Folia / Gale / Fabric / Forge / NeoForge 八种服务端都能一键创建。"))
+                NoticePara(t("AnyoneMC 是一款运行在 Android 手机上的 Minecraft Java 版服务端启动器。内置精简版 OpenJDK，不需要 root，也不依赖 Termux。创建实例、下载服务端、进入控制台、安装插件和数据包、备份与清理、playit.gg 公网联机都在同一个应用里完成。界面支持六种语言，分享日志会自动隐去玩家 IP 与 UUID；Vanilla / Paper / Purpur / Folia / Gale / Fabric / Forge / NeoForge 八种服务端都能一键创建。"))
 
                 NoticeSection(t("项目主页"))
                 NoticeLink("GitHub", "https://github.com/beru10096067/AnyoneMC")

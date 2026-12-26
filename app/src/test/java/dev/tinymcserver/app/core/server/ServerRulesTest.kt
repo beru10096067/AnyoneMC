@@ -75,15 +75,87 @@ class ServerRulesTest {
     @Test fun `forge versions and builds`() {
         val promos = """{"promos":{"1.16.5-recommended":"36.2.34","1.7.10_pre4-latest":"10.12.2.1149",
             "1.20.1-latest":"47.4.9","1.20.1-recommended":"47.4.0","1.21-latest":"51.0.33","1.21.10-latest":"60.1.18","26.2-latest":"65.1.10"}}"""
-        assertEquals(listOf("26.2", "1.21.10", "1.21", "1.20.1"), ServerProvider.parseForgeVersions(promos))
-        val b = ServerProvider.parseForgeBuild(promos, "1.20.1")!!
+        val none = { error("この版では一覧を取りに行かない") }
+        assertEquals(listOf("26.2", "1.21.10", "1.21", "1.20.1", "1.16.5"), ServerProvider.parseForgeVersions(promos))
+        val b = ServerProvider.parseForgeBuild(promos, "1.20.1", none)!!
         assertEquals("1.20.1-47.4.0", b.version)
         assertEquals(
             "https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.0/forge-1.20.1-47.4.0-installer.jar",
             b.installerUrl,
         )
-        assertEquals("1.21-51.0.33", ServerProvider.parseForgeBuild(promos, "1.21")!!.version)
-        assertNull(ServerProvider.parseForgeBuild(promos, "1.18"))
+        assertEquals("1.21-51.0.33", ServerProvider.parseForgeBuild(promos, "1.21", none)!!.version)
+        assertNull(ServerProvider.parseForgeBuild(promos, "1.18", none))
+    }
+
+    @Test fun `古い Forge は配布元の一覧から正しい番号を探す`() {
+        val promos = """{"promos":{"1.7.10-recommended":"10.13.4.1614","1.8.9-recommended":"11.15.1.2318",
+            "1.6.4-recommended":"9.11.1.1345","1.5.2-recommended":"7.8.1.738","1.10-latest":"12.18.0.2000"}}"""
+        val meta = {
+            listOf("1.7.10-10.13.4.1614-1.7.10", "1.8.9-11.15.1.2318-1.8.9", "1.6.4-9.11.1.1345", "1.10-12.18.0.2000-1.10.0")
+                .joinToString("") { "<version>$it</version>" }
+        }
+        fun build(mc: String) = ServerProvider.parseForgeBuild(promos, mc, meta)?.version
+        // 1.5.2 は導入に必要なファイルが配布元から消えているので出さない
+        assertEquals(listOf("1.10", "1.8.9", "1.7.10", "1.6.4"), ServerProvider.parseForgeVersions(promos))
+        assertEquals("1.7.10-10.13.4.1614-1.7.10", build("1.7.10"))
+        assertEquals("1.6.4-9.11.1.1345", build("1.6.4"))
+        assertEquals("1.10-12.18.0.2000-1.10.0", build("1.10"))
+    }
+
+    @Test fun `版ごとの Java`() {
+        // 右は Mojang の公式の一覧にある javaVersion（5〜8 は 8、16 は 17 にまとめる）
+        mapOf(
+            "1.2.5" to 8, "1.7.10" to 8, "1.12.2" to 8, "1.16.5" to 8, "1.14_combat-0" to 8, "3D Shareware v1.34" to 8,
+            "13w16a" to 8, "20w45a" to 8, "21w18a" to 8, "21w19a" to 17, "1.17" to 17, "1.20.4" to 17, "24w13a" to 17,
+            "24w14potato" to 17, "24w14a" to 21, "1.20.5" to 21, "25w46a" to 21, "1.21.11" to 21, "26.1" to 25,
+        ).forEach { (mc, java) -> assertEquals(mc, java, VersionUtil.recommendJre(mc).major) }
+    }
+
+    @Test fun `週次の版も前後を比べられる`() {
+        assertTrue(VersionUtil.isBefore("1.12.2", "1.13"))
+        assertFalse(VersionUtil.isBefore("1.13", "1.13"))
+        assertTrue(VersionUtil.isBefore("17w31a", "1.13"))
+        assertFalse(VersionUtil.isBefore("18w50a", "1.14"))
+        assertFalse(VersionUtil.isBefore("21w19a", "1.17"))
+        assertFalse(VersionUtil.isBefore("26.1", "1.13"))
+        assertFalse(LegacyServer.hasForceload("1.13"))
+        assertTrue(LegacyServer.hasForceload("1.13.1"))
+        assertEquals("save-all", LegacyServer.saveCommand("1.8.8"))
+        assertEquals("save-all flush", LegacyServer.saveCommand("1.13"))
+    }
+
+    @Test fun `Java 8 の起動コマンド`() {
+        val args = File(tmp.root, "forge-args.txt").apply { writeText("-jar forge-1.12.2.jar\n") }
+        val cfg = InstanceConfig("a", "forge", "1.12.2", jreMajor = 8)
+        LegacyServer.prepare(cfg, tmp.root)
+        val cmd = LaunchArgs.build(File("/jre"), cfg, tmp.root, args)
+        assertEquals(listOf("-jar", "forge-1.12.2.jar", "nogui"), cmd.takeLast(3))
+        assertTrue(cmd.none { it.startsWith("@") })
+        assertTrue("-Dlog4j.configurationFile=${File(tmp.root, "log4j2-anyonemc.xml").absolutePath}" in cmd)
+    }
+
+    @Test fun `Log4j の欠陥をふさぐ設定を付ける版`() {
+        fun args(type: String, mc: String): List<String> {
+            val cfg = InstanceConfig("a", type, mc, jreMajor = VersionUtil.recommendJre(mc).major)
+            LegacyServer.prepare(cfg, tmp.root)
+            return LegacyServer.jvmArgs(cfg, tmp.root)
+        }
+        fun replaced(type: String, mc: String) = args(type, mc).any { it.startsWith("-Dlog4j.configurationFile=") }
+        assertTrue(replaced("vanilla", "1.7.10") && replaced("purpur", "1.16.5") && replaced("paper", "1.12.2"))
+        // 1.11.2 以前の Paper はこの設定で固まる
+        assertFalse(replaced("paper", "1.8.8"))
+        assertEquals(listOf("-Dlog4j2.formatMsgNoLookups=true"), args("vanilla", "1.18"))
+        assertEquals(emptyList<String>(), args("vanilla", "1.18.1"))
+    }
+
+    @Test fun `古い版のログ`() {
+        assertEquals("Steve", LogParser.join("2013-07-05 12:00:00 [INFO] Steve[/192.168.0.2:50000] logged in with entity id 1 at ([world] 1.5, 64.0, 2.5)"))
+        assertEquals("Steve", LogParser.leave("2013-07-05 12:00:00 [INFO] Steve lost connection: disconnect.quitting"))
+        assertNull(LogParser.leave("2013-07-05 12:00:00 [INFO] <Alex> Steve lost connection: x"))
+        assertEquals(true, LogParser.saveResult("[12:00:00] [Server thread/INFO]: Saved the world"))
+        assertEquals(true, LogParser.saveResult(LogParser.stripStyle("[12:00:00] [Server thread/INFO]: Saved the world§r")))
+        assertEquals("Steve", LogParser.join(LogParser.stripStyle("[12:00:00] [Server thread/INFO]: §eSteve joined the game§r")))
+        assertEquals(true, LogParser.saveResult("2013-07-05 12:00:00 [INFO] CONSOLE: Save complete."))
     }
 
     @Test fun `neoforge versions map to minecraft versions`() {

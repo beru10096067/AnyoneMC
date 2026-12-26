@@ -28,6 +28,16 @@ object ForgeInstaller {
 
     private const val INSTALLER = "forge-installer.jar"
 
+    /** 1.16.5 以前のインストーラーが実例直下に置く本体。例: forge-1.12.2-14.23.5.2859.jar、minecraftforge-universal-1.6.4-9.11.1.1345.jar */
+    private val legacyJarRe = Regex("""(?:minecraft)?forge-(?:universal-)?\d.*\.jar""")
+
+    /** Forge 1.7.2 は Java 8 で ConcurrentModificationException になる。Forge の作者が配っている修正 Mod を足す */
+    private val JAVA8_FIX = ServerProvider.ServerDownload(
+        url = "https://maven.minecraftforge.net/net/minecraftforge/lex/legacyjavafixer/1.0/legacyjavafixer-1.0.jar",
+        algorithm = "SHA-1",
+        checksum = "a11b502bef19f49bfc199722b94da5f3d7b470a8",
+    )
+
     suspend fun install(
         ctx: Context,
         instance: ServerInstance,
@@ -48,6 +58,10 @@ object ForgeInstaller {
             val installer = File(dir, INSTALLER)
             ServerInstaller.fetch(ServerProvider.installerDownload(build), installer, isCancelled) { p, s ->
                 onProgress(p * 0.1f, s)
+            }
+            if (instance.config.mcVersion == "1.7.2") {
+                val mods = File(dir, "mods").apply { mkdirs() }
+                ServerInstaller.fetch(JAVA8_FIX, File(mods, "legacyjavafixer-1.0.jar"), isCancelled) { _, _ -> }
             }
             run(Paths.jreHome(ctx, major), instance.config, dir, installer, build, isCancelled, onProgress)
         }
@@ -70,6 +84,7 @@ object ForgeInstaller {
         // 安装器在证书校验失败时会以返回码 0 退出、什么都不装；先删掉旧文件，才能用“文件存在”判断成功
         generated.delete()
         shim.delete()
+        legacyJar(dir)?.delete()
         target.delete()
 
         onProgress(0.1f, t("正在安装 %s…", name))
@@ -85,20 +100,23 @@ object ForgeInstaller {
                 onProgress(0.1f, t("安装中：%s", lastLine))
             }
         }
-        if (code != 0 || !(generated.isFile || shim.isFile)) {
+        val launcher = shim.takeIf { it.isFile } ?: legacyJar(dir)
+        if (code != 0 || !(generated.isFile || launcher != null)) {
             throw RuntimeException(
                 t("%s 安装失败（%s）：%s。详情见 %s", name, CrashDiagnostics.explain(code), lastLine, "$INSTALLER.log")
             )
         }
         val copy = File(dir, "${target.name}.part")
-        // Forge 1.20.3 的安装器不生成参数文件，只有启动 jar
+        // Forge 1.20.3 和 1.16.5 以前的安装器不生成参数文件，只有启动 jar
         if (generated.isFile) generated.copyTo(copy, overwrite = true)
-        else copy.writeText("-jar ${shim.name}\n")
+        else copy.writeText("-jar ${launcher!!.name}\n")
         copy.replaceTo(target)
         installer.delete()
         onProgress(1f, t("完成"))
         return target
     }
+
+    private fun legacyJar(dir: File): File? = dir.listFiles().orEmpty().firstOrNull { legacyJarRe.matches(it.name) }
 
     private suspend fun exec(
         args: List<String>,

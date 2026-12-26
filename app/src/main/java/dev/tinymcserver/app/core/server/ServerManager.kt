@@ -187,12 +187,13 @@ class RuntimeController(
             val listener: (String) -> Unit = { line -> LogParser.saveResult(line)?.let { saved.complete(it) } }
             lineListeners += listener
             val ok = try {
-                write(r, "save-all flush")
+                write(r, LegacyServer.saveCommand(instance.config.mcVersion))
                 withTimeoutOrNull(120_000) { saved.await() } ?: false
             } finally {
                 lineListeners -= listener
             }
             if (!ok) throw IllegalStateException(t("服务端没有确认世界已保存，请停止后再备份"))
+            if (VersionUtil.isBefore(instance.config.mcVersion, "1.13")) awaitQuietWorld()
             val result = block()
             if (current !== r || _state.value.state != InstanceState.RUNNING) {
                 throw IllegalStateException(t("备份途中服务端停止了，请重新备份"))
@@ -202,6 +203,20 @@ class RuntimeController(
             if (current === r) write(r, "save-on")
             synchronized(lifecycle) { maintenance = false }
         }
+    }
+
+    /** 1.12 以前は「保存した」と返した後も、裏でチャンクを書き続ける。ファイルが3秒変わらなくなるまで待つ */
+    private suspend fun awaitQuietWorld() {
+        fun snapshot() = dir.walkTopDown().filter { it.extension == "mca" }.associate { it.path to it.lastModified() }
+        withTimeoutOrNull(120_000) {
+            var last = snapshot()
+            while (true) {
+                delay(3_000)
+                val now = snapshot()
+                if (now == last) break
+                last = now
+            }
+        } ?: throw IllegalStateException(t("服务端没有确认世界已保存，请停止后再备份"))
     }
 
     /**
@@ -374,7 +389,9 @@ class RuntimeController(
 
             // 服务端自带的 JNA 是 glibc 版，在 Android 上一定加载失败（找不到 libc.so.6）；
             // 换成 bionic 版后 oshi 才能正常初始化，控制台不再刷那串红字。
-            val jnaDir = JnaCompat.prepare(appCtx.assets, dir)
+            // 1.16.5 以前のサーバーは oshi を使わず、同梱の JNA 4.x とも合わないため渡さない
+            val jnaDir = if (LegacyServer.applies(instance.config)) null else JnaCompat.prepare(appCtx.assets, dir)
+            LegacyServer.prepare(instance.config, dir)
 
             _state.update {
                 it.copy(
@@ -456,7 +473,7 @@ class RuntimeController(
 
             val reader = r.process.inputStream.bufferedReader(Charsets.UTF_8)
             while (true) {
-                val line = reader.readLine() ?: break
+                val line = LogParser.stripStyle(reader.readLine() ?: break)
                 handleLine(r, line)
             }
         } catch (e: IOException) {
@@ -641,9 +658,9 @@ class RuntimeController(
         }
     }
 
-    /** Folia 没有 forceload 命令，不启用 */
+    /** Folia 与 1.13 及更早没有 forceload 命令，不启用 */
     private fun startPregen(r: Run) {
-        if (instance.config.type == ServerType.FOLIA) return
+        if (instance.config.type == ServerType.FOLIA || !LegacyServer.hasForceload(instance.config.mcVersion)) return
         val levelName = runCatching { ServerProperties.parse(propertiesFile.readText())["level-name"] }
             .getOrNull()?.takeIf { it.isNotBlank() } ?: "world"
         val world = File(dir, levelName)

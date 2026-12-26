@@ -16,7 +16,8 @@ Androidスマホ1台で Minecraft Java版のサーバーを開くアプリです
 | | |
 |---|---|
 | サーバーを作る | 種類とバージョンを選ぶだけで、必要なファイルを配布元から取得 |
-| 対応する種類 | Vanilla / Paper / Purpur / Folia / Gale / Fabric / Forge（1.17.1以降）/ NeoForge（1.20.1以降） |
+| 対応する種類 | Vanilla / Paper / Purpur / Folia / Gale / Fabric / Forge / NeoForge |
+| 対応する版 | 配布元にサーバーがある版。Vanilla は 1.2.5 以降、Forge は 1.6.1 以降、NeoForge は 1.20.1 以降 |
 | 友達を呼ぶ | playit.gg に1回ログインすると、サーバーの起動に合わせて自動でつながる |
 | 自動で軽くする | 待機中のCPU使用を減らす、充電中に地形を先に作る、速いコアを選ぶ、同じ計算を省く（Forge 1.20.1） |
 | 管理 | コンソール、ファイル編集、プラグインとMod、データパック、バックアップ、プレイヤー管理 |
@@ -26,7 +27,7 @@ Androidスマホ1台で Minecraft Java版のサーバーを開くアプリです
 ## 必要なもの
 
 - Android 8.0 以上、CPU が `arm64-v8a` の端末
-- 空き容量 200MB 以上（ワールドの分は別に必要）
+- 空き容量 300MB 以上（ワールドの分は別に必要）
 
 ## 使い方
 

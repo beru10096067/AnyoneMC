@@ -23,6 +23,8 @@ object PhoneAgent {
 
     /** 返回要附加的 JVM 参数；这台设备或这个 JRE 上加载不了时返回 null，服务端照常启动 */
     fun prepare(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): String? = runCatching {
+        // エージェントは JVMTI 11 以降が前提。Java 8 では何もしないので付けない
+        if (major < 11) return null
         val lib = install(ctx, LIB)
         val memo = if (usesMemo(cfg)) runCatching { install(ctx, MEMO) }.getOrNull() else null
         listOfNotNull(memo?.let { LaunchArgs.agent(lib, it) }, LaunchArgs.agent(lib)).firstOrNull { arg ->

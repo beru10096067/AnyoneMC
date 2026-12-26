@@ -1,6 +1,7 @@
 package dev.tinymcserver.app.core.storage
 
 import dev.tinymcserver.app.core.model.InstanceConfig
+import dev.tinymcserver.app.core.server.VersionUtil
 import dev.tinymcserver.app.core.util.writeTextAtomic
 import java.io.File
 import java.util.LinkedHashMap
@@ -111,6 +112,16 @@ object ServerProperties {
         file.writeTextAtomic(serialize(map))
     }
 
+    private val DIFFICULTIES = listOf("peaceful", "easy", "normal", "hard")
+    private val GAMEMODES = listOf("survival", "creative", "adventure", "spectator")
+
+    /** 1.13 以前は難易度とゲームモードを番号でしか読めず、名前を書くと既定値に戻される */
+    private fun toNumber(names: List<String>, value: String): String =
+        names.indexOf(value.lowercase()).takeIf { it >= 0 }?.toString() ?: value
+
+    private fun toName(names: List<String>, value: String): String =
+        value.toIntOrNull()?.let(names::getOrNull) ?: value
+
     /**
      * 以 server.properties 为准更新实例配置：「配置」页、文本编辑器以及服务端自己
      * （例如 /whitelist on）改过的值都不会在下次启动时被创建时的设置覆盖。
@@ -126,7 +137,7 @@ object ServerProperties {
         return cfg.copy(
             port = int("server-port", cfg.port, 1..65535),
             onlineMode = bool("online-mode", cfg.onlineMode),
-            difficulty = map["difficulty"]?.takeIf { it.isNotBlank() } ?: cfg.difficulty,
+            difficulty = map["difficulty"]?.takeIf { it.isNotBlank() }?.let { toName(DIFFICULTIES, it) } ?: cfg.difficulty,
             viewDistance = int("view-distance", cfg.viewDistance, 2..64),
             simulationDistance = int("simulation-distance", cfg.simulationDistance, 2..64),
             maxPlayers = int("max-players", cfg.maxPlayers, 0..Int.MAX_VALUE),
@@ -152,7 +163,8 @@ object ServerProperties {
         val map = if (file.exists()) parse(file.readText()) else LinkedHashMap()
         map["server-port"] = cfg.port.toString()
         map["online-mode"] = cfg.onlineMode.toString()
-        map["difficulty"] = cfg.difficulty
+        val numeric = VersionUtil.isBefore(cfg.mcVersion, "1.14")
+        map["difficulty"] = if (numeric) toNumber(DIFFICULTIES, cfg.difficulty) else cfg.difficulty
         map["view-distance"] = cfg.viewDistance.toString()
         map["simulation-distance"] = cfg.simulationDistance.toString()
         map["max-players"] = cfg.maxPlayers.toString()
@@ -162,6 +174,7 @@ object ServerProperties {
         if (!map.containsKey("enable-command-block")) map["enable-command-block"] = "true"
         if (!map.containsKey("spawn-protection")) map["spawn-protection"] = "16"
         if (!map.containsKey("gamemode")) map["gamemode"] = "survival"
+        if (numeric) map["gamemode"] = toNumber(GAMEMODES, map["gamemode"].orEmpty())
         // 内容没变就不碰文件
         if (!file.exists() || parse(file.readText()) != map) write(file, map)
     }

@@ -104,7 +104,7 @@ object ServerProvider {
     /**
      * Vanilla 版本列表。
      * [includeTesting] = false 时只给正式版（type = release）；
-     * = true 时只给**除正式版以外**的版本：snapshot（快照 / 预发布 / RC）、old_beta、old_alpha。
+     * = true 时只给 snapshot（快照 / 预发布 / RC）。
      */
     private fun vanillaVersions(includeTesting: Boolean = false): List<String> {
         val arr = manifest()["versions"]?.jsonArray ?: return emptyList()
@@ -112,8 +112,9 @@ object ServerProvider {
             val o = el.jsonObject
             val kind = o["type"]?.jsonPrimitive?.content
             val id = o["id"]?.jsonPrimitive?.content
-            val wanted = if (includeTesting) kind != "release" else kind == "release"
-            if (id != null && wanted) id else null
+            // old_beta / old_alpha 和 1.2.4 及更早的正式版，Mojang 没有提供服务端下载
+            val wanted = if (includeTesting) kind == "snapshot" else kind == "release"
+            if (id != null && wanted && !VersionUtil.isBefore(id, VANILLA_OLDEST)) id else null
         }
     }
 
@@ -312,6 +313,11 @@ object ServerProvider {
 
     // ---------------- Forge / NeoForge ----------------
 
+    private const val VANILLA_OLDEST = "1.2.5"
+    /** 1.5.2 以前は、起動時に必要なファイルが Forge の配布元から無くなっていて導入できない */
+    private const val FORGE_OLDEST = "1.6.1"
+    private const val FORGE_METADATA =
+        "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml"
     private const val FORGE_PROMOTIONS =
         "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
     private const val NEOFORGE_RELEASES = "https://maven.neoforged.net/releases"
@@ -332,7 +338,9 @@ object ServerProvider {
 
     fun loaderBuild(type: ServerType, mcVersion: String): LoaderBuild {
         val build = when (type) {
-            ServerType.FORGE -> parseForgeBuild(Http.get(FORGE_PROMOTIONS), mcVersion)
+            ServerType.FORGE -> parseForgeBuild(Http.get(FORGE_PROMOTIONS), mcVersion) {
+                Http.get(FORGE_METADATA)
+            }
             ServerType.NEOFORGE -> neoForgeBuilds()[mcVersion]
             else -> null
         }
@@ -348,22 +356,27 @@ object ServerProvider {
     private fun forgePromotions(body: String): JsonObject? =
         json.parseToJsonElement(body).jsonObject["promos"]?.jsonObject
 
-    /** 有构建且内置 JRE 能运行的 MC 版本，从新到旧（1.16 及更早需要 Java 8，不列出） */
+    /** 可安装的 MC 版本，从新到旧 */
     internal fun parseForgeVersions(promotions: String): List<String> =
         forgePromotions(promotions)?.keys.orEmpty()
             .map { it.substringBeforeLast('-') }
             .distinct()
-            .filter { Regex("""\d+(\.\d+)+""").matches(it) && VersionUtil.recommendJre(it) != null }
+            .filter { Regex("""\d+(\.\d+)+""").matches(it) && !VersionUtil.isBefore(it, FORGE_OLDEST) }
             .sortedWith { a, b -> VersionUtil.compare(b, a) }
 
-    /** 优先推荐版；没有推荐版时用最新版 */
-    internal fun parseForgeBuild(promotions: String, mcVersion: String): LoaderBuild? {
+    /**
+     * 优先推荐版；没有推荐版时用最新版。
+     * 1.7.2 ~ 1.10 的部分构建在版本号后还带分支名（1.7.10-10.13.4.1614-1.7.10），只能从 [metadata] 里查到。
+     */
+    internal fun parseForgeBuild(promotions: String, mcVersion: String, metadata: () -> String): LoaderBuild? {
         val promos = forgePromotions(promotions) ?: return null
         val build = promos["$mcVersion-recommended"] ?: promos["$mcVersion-latest"] ?: return null
-        return LoaderBuild(
-            "https://maven.minecraftforge.net", "net.minecraftforge:forge",
-            "$mcVersion-${build.jsonPrimitive.content}",
-        )
+        var version = "$mcVersion-${build.jsonPrimitive.content}"
+        if (VersionUtil.isBefore(mcVersion, "1.11")) {
+            val all = mavenVersionRe.findAll(metadata()).map { it.groupValues[1] }.toList()
+            if (version !in all) version = all.firstOrNull { it.startsWith("$version-") } ?: return null
+        }
+        return LoaderBuild("https://maven.minecraftforge.net", "net.minecraftforge:forge", version)
     }
 
     private fun neoForgeBuilds(): Map<String, LoaderBuild> = parseNeoForge(

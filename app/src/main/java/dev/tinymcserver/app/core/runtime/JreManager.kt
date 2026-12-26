@@ -21,12 +21,8 @@ import dev.tinymcserver.app.core.i18n.t
  */
 object JreManager {
 
-    /**
-     * 内置 JRE 大版本。
-     * 自 1.0.13 起移除 JRE 8 —— Android 平台缺少可直接获取的独立 JRE 8 发行版，
-     * 而 MC 1.16 及更早才需要它（现代 Paper/Purpur/Folia 均在 1.17+）。
-     */
-    val BUNDLED = listOf(17, 21, 25)
+    /** 内置 JRE 大版本。8 用于 MC 1.16.5 及更早（来源与制作方法见 tools/jre8） */
+    val BUNDLED = listOf(8, 17, 21, 25)
 
     /** 0755 */
     private const val MODE_EXEC = 493

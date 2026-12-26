@@ -41,4 +41,14 @@ class ServerPropertiesTest {
         f.outputStream().use { p.store(it, null) }
         assertEquals(cfg.motd, ServerProperties.mergeInto(cfg.copy(motd = "x"), f).motd)
     }
+
+    @Test fun `1_13 以前には難易度を番号で書く`() {
+        val f = File(tmp.root, "server.properties").apply { writeText("gamemode=creative\n") }
+        val old = InstanceConfig("a", mcVersion = "1.12.2", difficulty = "hard")
+        ServerProperties.applyConfig(f, old)
+        assertEquals("3", ServerProperties.parse(f.readText())["difficulty"])
+        assertEquals("hard", ServerProperties.mergeInto(old, f).difficulty)
+        ServerProperties.applyConfig(f, old.copy(mcVersion = "1.14"))
+        assertEquals("hard", ServerProperties.parse(f.readText())["difficulty"])
+    }
 }

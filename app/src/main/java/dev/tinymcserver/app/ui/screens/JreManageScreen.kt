@@ -109,7 +109,7 @@ fun JreManageScreen(vm: AppViewModel, nav: NavController) {
             }
 
             Text(
-                t("提示：运行 1.20.5+ 的服务端需要 JRE 21；1.17 ~ 1.20.4 对应 JRE 17。"),
+                t("提示：运行 1.20.5+ 的服务端需要 JRE 21；1.17 ~ 1.20.4 对应 JRE 17；1.16 及更早对应 JRE 8。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),

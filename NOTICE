@@ -225,3 +225,18 @@ Tiny MC Server — Third-Party Components and Copyright Notices
   许可证 / License: BSD 2-Clause, Copyright 2022 Developed Methods LLC
   全文与所含 crate 的许可证 / Full text and licenses of the bundled crates:
     app/src/main/assets/playit/LICENSES.txt
+
+
+十、Java 8 運行環境（app/src/main/assets/jre/jre8/universal.tar.xz）
+10. Java 8 Runtime (app/src/main/assets/jre/jre8/universal.tar.xz)
+--------------------------------------------------------------------------
+  来源 / Origin: OpenJDK 8u482 for Android (aarch64), as shipped by FoldCraftLauncher
+    https://github.com/FCL-Team/FoldCraftLauncher （commit b39b64cbad0b07b91aad204378d80b35c1014edc）
+  源码 / Source: https://github.com/FCL-Team/Android-OpenJDK-Build , https://github.com/openjdk/jdk8u
+  许可证 / License: GPL-2.0 with Classpath Exception
+    全文は書庫内の LICENSE、ASSEMBLY_EXCEPTION、THIRD_PARTY_README（FreeType、libjpeg、Little CMS などの表記を含む）。
+    Full texts, including FreeType, libjpeg and Little CMS notices, are inside the archive.
+  変更 / Changes (tools/jre8/build.sh):
+    使わない道具と lib/fonts を除き、bin/java を tools/jre8/java.c に替え、lib/aarch64/librt.so.1（tools/jre8/librt.c）を足した。
+    Unused tools and lib/fonts removed; bin/java replaced by tools/jre8/java.c; lib/aarch64/librt.so.1
+    (tools/jre8/librt.c) added.

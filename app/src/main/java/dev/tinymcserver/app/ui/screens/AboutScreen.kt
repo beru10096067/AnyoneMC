@@ -116,10 +116,6 @@ fun AboutScreen(nav: NavController) {
             Bullet(t("内置 OpenJDK 遵循 GPLv2 + Classpath Exception；完整来源与修改说明见项目 NOTICE。"))
 
             Section(t("第三方组件"))
-            Bullet(t("frp（内网穿透客户端 frpc），作者 fatedier，MIT License。"))
-            Bullet(t("来源：https://github.com/fatedier/frp，本项目仅做打包分发，未修改源码。"))
-            Bullet(t("完整许可证见 frp 仓库 LICENSE 文件。"))
-            LinkRow("github.com/fatedier/frp", "https://github.com/fatedier/frp")
             Bullet("playit-agent 2.1.1, Copyright 2022 Developed Methods LLC, BSD 2-Clause License.")
             LinkRow("github.com/playit-cloud/playit-agent", "https://github.com/playit-cloud/playit-agent")
             Licenses("playit/LICENSES.txt")

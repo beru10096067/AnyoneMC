@@ -139,6 +139,9 @@ class FriendTunnelTest {
         assertEquals("押し直しても同じページ", url, t.link())
         until("claim") { count("/claim/setup") > 1 }
         assertNull(store.secret)
+        assertFalse(t.state.value.claimOpened)
+        claim = "\"WaitingForUser\""
+        t.await("opened") { it.claimOpened }
 
         claim = "\"UserAccepted\""
         t.await("address") { it.address == ADDRESS }

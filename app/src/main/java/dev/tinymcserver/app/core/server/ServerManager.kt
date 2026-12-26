@@ -38,7 +38,6 @@ import java.io.OutputStreamWriter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
-import dev.tinymcserver.app.core.frp.FrpAutoStarter
 import dev.tinymcserver.app.core.i18n.t
 
 /** 全局启停入口：按实例 id 管理运行期控制器 */
@@ -451,8 +450,6 @@ class RuntimeController(
             appendLine(t("[App] 进程已启动") + if (pid > 0) " (pid=$pid)" else "")
             _state.update { it.copy(pid = pid) }
 
-            // 关联启动：拉起绑定本实例的 frp 隧道（失败不影响服务器）
-            runCatching { FrpAutoStarter.onServerStarted(instance.id) }
             runCatching { Friends.tunnel.onServerStarted(instance.id, instance.config.port) }
 
             startMemorySampler()
@@ -477,7 +474,6 @@ class RuntimeController(
         pregenJob?.cancel()
         pregen = null
         runCatching { TriggerEngine.unregister(instance.id) }
-        runCatching { FrpAutoStarter.onServerStopped(instance.id) }
         runCatching { Friends.tunnel.onServerStopped(instance.id) }
         flushNoise()
         appendLine(

@@ -41,9 +41,6 @@ import dev.tinymcserver.app.ui.screens.DatapackImportScreen
 import dev.tinymcserver.app.ui.screens.FileBrowserScreen
 import dev.tinymcserver.app.ui.screens.FirstRunNoticeScreen
 import dev.tinymcserver.app.ui.screens.FriendsScreen
-import dev.tinymcserver.app.ui.screens.FrpConsoleScreen
-import dev.tinymcserver.app.ui.screens.FrpEditScreen
-import dev.tinymcserver.app.ui.screens.FrpScreen
 import dev.tinymcserver.app.ui.screens.InstanceListScreen
 import dev.tinymcserver.app.ui.screens.PlayerManageScreen
 import dev.tinymcserver.app.ui.screens.PluginImportScreen
@@ -131,17 +128,7 @@ fun AppNav() {
                 })
             }
             composable("list") { InstanceListScreen(vm, nav) }
-            composable("frp") { FrpScreen(nav) }
             composable("friends") { FriendsScreen(vm, nav) }
-            composable(
-                "frpConsole/{id}",
-                arguments = listOf(navArgument("id") { type = NavType.StringType }),
-            ) { e -> FrpConsoleScreen(nav, e.arguments?.getString("id").orEmpty()) }
-            composable(
-                "frpEdit/{id}",
-                arguments = listOf(navArgument("id") { type = NavType.StringType }),
-            ) { e -> FrpEditScreen(nav, e.arguments?.getString("id")) }
-            composable("frpEdit") { FrpEditScreen(nav, null) }
             composable("wizard") { CreateWizardScreen(vm, nav, null) }
             composable(
                 "wizard/{id}",

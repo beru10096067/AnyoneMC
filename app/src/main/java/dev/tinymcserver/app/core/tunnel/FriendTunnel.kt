@@ -33,6 +33,8 @@ data class TunnelState(
     val linked: Boolean = false,
     /** 承認待ちの間だけ入る、ブラウザで開くページ */
     val claimUrl: String? = null,
+    /** ログインして承認ページが開かれ、あとは承認だけになった（ログイン前の表示では変わらない） */
+    val claimOpened: Boolean = false,
     val address: String? = null,
     val online: Boolean = false,
     val enabled: Boolean = true,
@@ -138,7 +140,7 @@ class FriendTunnel(
 
     private fun waitForApproval(code: String): String {
         val url = "https://playit.gg/claim/$code"
-        _state.update { it.copy(claimUrl = url, problem = null) }
+        _state.update { it.copy(claimUrl = url, claimOpened = false, problem = null) }
         claimJob?.cancel()
         claimJob = scope.launch {
             val failed: Problem = try {
@@ -158,7 +160,7 @@ class FriendTunnel(
     private suspend fun claim(code: String): Problem? {
         while (System.currentTimeMillis() - store.claimAt < timing.claimLife) {
             try {
-                when (api.claimSetup(code)) {
+                when (val answer = api.claimSetup(code)) {
                     PlayitApi.Claim.REJECTED -> return Problem.REJECTED
                     PlayitApi.Claim.ACCEPTED -> {
                         val secret = api.claimExchange(code)
@@ -171,7 +173,12 @@ class FriendTunnel(
                         kicks.trySend(Unit)
                         return null
                     }
-                    else -> _state.update { if (it.problem == Problem.NETWORK) it.copy(problem = null) else it }
+                    else -> _state.update {
+                        it.copy(
+                            claimOpened = answer == PlayitApi.Claim.WAITING_APPROVAL,
+                            problem = it.problem.takeIf { p -> p != Problem.NETWORK },
+                        )
+                    }
                 }
             } catch (e: PlayitRefused) {
                 // 承認の直後は、鍵の用意が少し遅れることがある

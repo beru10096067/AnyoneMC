@@ -6,12 +6,12 @@ import java.util.TimeZone
 /**
  * 子进程时区处理。
  *
- * Android 上没有 `/etc/localtime`，服务端 JRE 与 frpc 都取不到系统时区，于是全部退化为 UTC，
+ * Android 上没有 `/etc/localtime`，服务端 JRE 取不到系统时区，于是退化为 UTC，
  * 日志时间戳比用户本地时间差好几个小时（中国差 8 小时，欧洲差 1~2 小时）。
  *
  * 这里一律按**设备当前时区**来定，不写死任何偏移：
  *  - JVM 侧用 `-Duser.timezone=<时区 id>`，JRE 自带 tzdb，任何时区（含夏令时）都正确；
- *  - Go 程序（frpc）只能靠 `TZ` 环境变量，优先指向系统 zoneinfo 里的真实时区文件，
+ *  - 子进程另外通过 `TZ` 环境变量拿到时区，优先指向系统 zoneinfo 里的真实时区文件，
  *    取不到时退化为 POSIX 固定偏移（对无夏令时的时区完全正确，有夏令时的时区最多差 1 小时，
  *    且不会像现在这样差整整 8 小时）。
  */
@@ -21,7 +21,7 @@ object Timezones {
     fun deviceId(): String = TimeZone.getDefault().id
 
     /**
-     * 给 frpc（Go）用的 `TZ` 值。
+     * 给子进程用的 `TZ` 值。
      * Go 支持 `TZ=:<绝对路径>` 直接读 TZif 文件，这样夏令时也能正确处理。
      */
     fun tzEnvValue(): String {

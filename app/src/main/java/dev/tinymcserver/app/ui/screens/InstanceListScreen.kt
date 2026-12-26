@@ -20,8 +20,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
@@ -58,6 +58,7 @@ import dev.tinymcserver.app.core.storage.Paths
 import dev.tinymcserver.app.ui.components.InstanceIcon
 import dev.tinymcserver.app.ui.AppViewModel
 import java.io.File
+import dev.tinymcserver.app.core.i18n.ja
 import dev.tinymcserver.app.core.i18n.t
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,8 +76,8 @@ fun InstanceListScreen(vm: AppViewModel, nav: NavController) {
                     IconButton(onClick = { nav.navigate("skinforge") }) {
                         Icon(Icons.Filled.Face, contentDescription = t("皮肤工坊"))
                     }
-                    IconButton(onClick = { nav.navigate("frp") }) {
-                        Icon(Icons.Filled.Router, contentDescription = t("frp 内网穿透"))
+                    IconButton(onClick = { nav.navigate("friends") }) {
+                        Icon(Icons.Filled.Group, contentDescription = ja("友達を呼ぶ", "Invite friends"))
                     }
                     IconButton(onClick = { nav.navigate("settings") }) {
                         Icon(Icons.Filled.Settings, contentDescription = t("设置"))
@@ -95,6 +96,9 @@ fun InstanceListScreen(vm: AppViewModel, nav: NavController) {
     ) { pad ->
         if (instances.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.Center) {
+                Box(Modifier.align(Alignment.TopCenter).padding(12.dp)) {
+                    FriendsCard(onOpen = { nav.navigate("friends") })
+                }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(t("还没有服务器实例"), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(6.dp))

@@ -4,7 +4,6 @@ import android.app.Application
 import dev.tinymcserver.app.core.frp.FrpAutoStarter
 import dev.tinymcserver.app.core.i18n.I18n
 import dev.tinymcserver.app.core.storage.Settings
-import dev.tinymcserver.app.core.tunnel.Friends
 
 class App : Application() {
     override fun onCreate() {
@@ -13,6 +12,5 @@ class App : Application() {
         I18n.init(this)
         Settings.attach(this)
         FrpAutoStarter.attach(this)
-        Friends.attach(this)
     }
 }

@@ -13,7 +13,6 @@ import dev.tinymcserver.app.core.storage.EulaManager
 import dev.tinymcserver.app.core.storage.InstanceStore
 import dev.tinymcserver.app.core.storage.Paths
 import dev.tinymcserver.app.core.trigger.TriggerEngine
-import dev.tinymcserver.app.core.tunnel.Friends
 import dev.tinymcserver.app.core.storage.ServerProperties
 import dev.tinymcserver.app.core.util.DeviceHealthReader
 import dev.tinymcserver.app.core.util.ProcessUtil
@@ -453,7 +452,6 @@ class RuntimeController(
 
             // 关联启动：拉起绑定本实例的 frp 隧道（失败不影响服务器）
             runCatching { FrpAutoStarter.onServerStarted(instance.id) }
-            runCatching { Friends.tunnel.onServerStarted(instance.id, instance.config.port) }
 
             startMemorySampler()
 
@@ -478,7 +476,6 @@ class RuntimeController(
         pregen = null
         runCatching { TriggerEngine.unregister(instance.id) }
         runCatching { FrpAutoStarter.onServerStopped(instance.id) }
-        runCatching { Friends.tunnel.onServerStopped(instance.id) }
         flushNoise()
         appendLine(
             t("[App] 进程退出，返回码 %s", code) +

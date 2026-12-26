@@ -1,7 +1,5 @@
 package dev.tinymcserver.app.ui.components
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -14,7 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -22,23 +19,21 @@ import dev.tinymcserver.app.core.i18n.t
 import dev.tinymcserver.app.core.update.UpdateResult
 
 /**
- * 发现新版本时的提示对话框：显示版本对照与更新说明，一键直达下载。
- * 「设置 → 检查更新」页里有完整版。
+ * 发现新版本时的提示对话框：显示版本对照与更新说明。
  *
- * @param onDismiss 关闭（"稍后"或点外部）
- * @param onToast 轻提示（例如没有浏览器）
+ * @param onLater 关闭（"稍后"或点外部）
+ * @param onUpdate 开始下载并打开「检查更新」页
  */
 @Composable
 fun UpdateDialog(
     result: UpdateResult,
-    onDismiss: () -> Unit,
-    onToast: (String) -> Unit = {},
+    onLater: () -> Unit,
+    onUpdate: () -> Unit,
 ) {
-    val ctx = LocalContext.current
     val latestNote = result.releases.firstOrNull()
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onLater,
         title = { Text(t("发现新版本 %s", latestNote?.tag ?: result.latestVersion)) },
         text = {
             Column {
@@ -74,17 +69,10 @@ fun UpdateDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                // 优先直接给 APK；若该 Release 没挂 APK，则退回 Release 页面
-                val url = result.apkUrl ?: result.pageUrl
-                runCatching {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }.onFailure { onToast(t("没有可用的浏览器")) }
-                onDismiss()
-            }) { Text(t("前往下载")) }
+            TextButton(onClick = onUpdate) { Text(t("立即更新")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(t("稍后")) }
+            TextButton(onClick = onLater) { Text(t("稍后")) }
         },
     )
 }

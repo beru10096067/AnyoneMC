@@ -45,11 +45,24 @@ object Settings {
         get() = ctxHolder?.let { sp(it).getBoolean("sanitize_shared_logs", true) } ?: true
         set(v) { ctxHolder?.let { sp(it).edit().putBoolean("sanitize_shared_logs", v).apply() } }
 
-    // 启动时自动检查新版本。更新源是上游项目，其 APK 与本分支的包名、签名都不同，
-    // 装上会变成另一个应用，所以默认关闭；仍可在「检查更新」页手动查看上游动态。
+    // 自動で新しい版を確認する（既定で入）。接続先は AnyoneMC 自身の Releases
     var autoCheckUpdate: Boolean
-        get() = ctxHolder?.let { sp(it).getBoolean("auto_check_update", false) } ?: false
+        get() = ctxHolder?.let { sp(it).getBoolean("auto_check_update", true) } ?: true
         set(v) { ctxHolder?.let { sp(it).edit().putBoolean("auto_check_update", v).apply() } }
+
+    // 「あとで」を押した版と、その時刻。同じ版をすぐには知らせ直さない
+    fun snoozeUpdate(ctx: Context, version: String) {
+        sp(ctx).edit()
+            .putString("update_snoozed", version)
+            .putLong("update_snoozed_at", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun isUpdateSnoozed(ctx: Context, version: String): Boolean =
+        sp(ctx).getString("update_snoozed", "") == version &&
+            System.currentTimeMillis() - sp(ctx).getLong("update_snoozed_at", 0L) in 0 until UPDATE_SNOOZE_MS
+
+    private const val UPDATE_SNOOZE_MS = 24 * 60 * 60 * 1000L
 
     // 首次启动的「开始之前」提示是否已确认（确认过就不再显示）
     var noticeAccepted: Boolean

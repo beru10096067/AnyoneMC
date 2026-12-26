@@ -58,6 +58,7 @@ import dev.tinymcserver.app.core.i18n.t
 import dev.tinymcserver.app.core.storage.Settings
 import dev.tinymcserver.app.core.update.UpdateChecker
 import dev.tinymcserver.app.core.update.UpdateResult
+import dev.tinymcserver.app.core.update.Updater
 import dev.tinymcserver.app.ui.components.UpdateDialog
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
@@ -79,14 +80,26 @@ fun AppNav() {
         vm.message.collect { snackbar.showSnackbar(it) }
     }
 
-    // 启动后静默检查新版本（可在「设置 → 关于」关闭）。失败静默忽略，不打扰用户。
+    // 起動の直後と、開いたままの間は6時間ごとに、新しい版を静かに確認する（「設定 → 起動時に新しい版を確認」で切れる）。
+    // 失敗しても何も出さない。
     LaunchedEffect(Unit) {
-        if (!Settings.autoCheckUpdate) return@LaunchedEffect
+        withContext(Dispatchers.IO) { Updater.removeOldFiles(ctx, appVersion) }
         if (!noticeAccepted) return@LaunchedEffect
         delay(2500)
-        runCatching {
-            withContext(Dispatchers.IO) { UpdateChecker.check(appVersion, ctx) }
-        }.getOrNull()?.takeIf { it.hasUpdate }?.let { availableUpdate = it }
+        while (true) {
+            if (Settings.autoCheckUpdate) {
+                val found = withContext(Dispatchers.IO) {
+                    runCatching { UpdateChecker.check(appVersion, ctx) }.getOrNull()
+                }
+                if (found != null && found.hasUpdate &&
+                    !Settings.isUpdateSnoozed(ctx, found.latestVersion) &&
+                    nav.currentDestination?.route != "update"
+                ) {
+                    availableUpdate = found
+                }
+            }
+            delay(6 * 60 * 60 * 1000L)
+        }
     }
 
     // 兜底：万一回退栈被弹空（例如连点返回），NavHost 会变成一片空白。
@@ -218,8 +231,15 @@ fun AppNav() {
     availableUpdate?.let { result ->
         UpdateDialog(
             result = result,
-            onDismiss = { availableUpdate = null },
-            onToast = { vm.toast(it) },
+            onLater = {
+                Settings.snoozeUpdate(ctx, result.latestVersion)
+                availableUpdate = null
+            },
+            onUpdate = {
+                availableUpdate = null
+                Updater.start(ctx, result)
+                nav.navigate("update") { launchSingleTop = true }
+            },
         )
     }
 }

@@ -67,7 +67,7 @@ object ServerInstaller {
      *     因为国内直连经常很慢甚至失败；
      *  2. 若还配置了通用镜像前缀，再整体加在最前面（留空则用官方源）。
      */
-    private fun withMirror(url: String): String {
+    internal fun withMirror(url: String): String {
         val proxied = if (url.contains("github.com") && Settings.ghProxy.isNotBlank()) {
             Settings.ghProxy.trimEnd('/') + "/" + url
         } else {

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import dev.tinymcserver.app.core.i18n.t
 import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -121,20 +122,20 @@ object FrpManager {
      * 校验「只映射本机」：配置里若写了 localIP/local_ip，必须等于 127.0.0.1。
      * 返回 null 表示通过，否则返回错误提示。
      */
-    fun validateLoopback(t: FrpTunnel): String? {
-        if (t.format == FrpFormat.GUI) {
-            return if (t.localIp == "127.0.0.1") null else "本地地址必须是 127.0.0.1"
+    fun validateLoopback(tunnel: FrpTunnel): String? {
+        if (tunnel.format == FrpFormat.GUI) {
+            return if (tunnel.localIp == "127.0.0.1") null else t("本地地址必须是 127.0.0.1")
         }
-        val isIni = t.format == FrpFormat.INI
+        val isIni = tunnel.format == FrpFormat.INI
         val key = if (isIni) "local_ip" else "localIP"
         val re = Regex("""^\s*"?${Regex.escape(key)}"?\s*=\s*"?'?([^"'\s#;]*)""")
-        t.rawConfig.lines().forEach { line ->
+        tunnel.rawConfig.lines().forEach { line ->
             val tt = line.trimStart()
             if (tt.startsWith("#") || tt.startsWith(";")) return@forEach
             val m = re.find(line) ?: return@forEach
             val v = m.groupValues[1].trim()
             if (v.isNotEmpty() && v != "127.0.0.1" && v != "localhost") {
-                return "配置里的 $key 必须是 127.0.0.1（当前为 $v）"
+                return t("配置里的 %s 必须是 127.0.0.1（当前为 %s）", key, v)
             }
         }
         return null
@@ -177,7 +178,7 @@ object FrpManager {
     fun start(ctx: Context, tunnel: FrpTunnel) {
         if (processes[tunnel.id]?.isAlive == true) return
         userStops.remove(tunnel.id)
-        update(tunnel.id) { FrpRuntime(state = FrpState.STARTING, message = "连接中", log = it.log) }
+        update(tunnel.id) { FrpRuntime(state = FrpState.STARTING, message = t("连接中"), log = it.log) }
         jobs[tunnel.id]?.cancel()
         jobs[tunnel.id] = scope.launch {
             var connected = false
@@ -187,7 +188,7 @@ object FrpManager {
                 val isIni = tunnel.format == FrpFormat.INI
                 val cfg = File(cfgDir, if (isIni) "frpc.ini" else "frpc.toml")
                 cfg.writeText(buildConfig(tunnel))
-                appendLog(tunnel.id, "[App] 配置：${cfg.absolutePath}")
+                appendLog(tunnel.id, t("[App] 配置：%s", cfg.absolutePath))
 
                 val pb = ProcessBuilder(bin.absolutePath, "-c", cfg.absolutePath)
                 pb.directory(cfgDir)
@@ -201,7 +202,7 @@ object FrpManager {
 
                 val p = pb.start()
                 processes[tunnel.id] = p
-                appendLog(tunnel.id, "[App] frpc 已启动，等待连接…")
+                appendLog(tunnel.id, t("[App] frpc 已启动，等待连接…"))
 
                 p.inputStream.bufferedReader().useLines { lines ->
                     lines.forEach { raw ->
@@ -211,7 +212,7 @@ object FrpManager {
                             line.contains("start proxy success", true) ||
                                 line.contains("login to server success", true) -> {
                                 connected = true
-                                update(tunnel.id) { it.copy(state = FrpState.RUNNING, message = "已连接") }
+                                update(tunnel.id) { it.copy(state = FrpState.RUNNING, message = "") }
                             }
                             line.contains("login to server failed", true) ||
                                 line.contains("start error", true) -> {
@@ -228,11 +229,11 @@ object FrpManager {
                 update(tunnel.id) {
                     when {
                         // 用户主动停止：无论读线程抛什么都是正常结束
-                        stoppedByUser -> it.copy(state = FrpState.STOPPED, message = "已停止")
+                        stoppedByUser -> it.copy(state = FrpState.STOPPED, message = t("已停止"))
                         it.state == FrpState.ERROR -> it
                         else -> it.copy(
                             state = FrpState.ERROR,
-                            message = "frpc 意外退出（返回码 ${p.exitValue()}）",
+                            message = t("frpc 意外退出（返回码 %s）", p.exitValue()),
                         )
                     }
                 }
@@ -241,12 +242,12 @@ object FrpManager {
                 val stoppedByUser = userStops.remove(tunnel.id) == true
                 // 主动停止时 destroy() 会打断读线程并抛 IOException，这不是故障
                 if (stoppedByUser) {
-                    update(tunnel.id) { it.copy(state = FrpState.STOPPED, message = "已停止") }
+                    update(tunnel.id) { it.copy(state = FrpState.STOPPED, message = t("已停止")) }
                     return@launch
                 }
-                appendLog(tunnel.id, "[App] 启动失败：${e.message}")
+                appendLog(tunnel.id, t("[App] 启动失败：%s", e.message))
                 update(tunnel.id) {
-                    it.copy(state = FrpState.ERROR, message = if (connected) "连接已断开" else cleanMsg(e.message ?: "启动失败"))
+                    it.copy(state = FrpState.ERROR, message = if (connected) t("连接已断开") else cleanMsg(e.message ?: t("启动失败")))
                 }
             }
         }
@@ -266,7 +267,7 @@ object FrpManager {
                 runCatching { if (p.isAlive) p.destroyForcibly() }
             }
         }
-        update(id) { it.copy(state = FrpState.STOPPED, message = "已停止") }
+        update(id) { it.copy(state = FrpState.STOPPED, message = t("已停止")) }
     }
 
     fun stopAll() {

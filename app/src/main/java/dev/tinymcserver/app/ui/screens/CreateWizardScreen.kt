@@ -318,7 +318,7 @@ fun CreateWizardScreen(vm: AppViewModel, nav: NavController, editId: String?) {
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                DropField(t("难度"), difficulty, listOf("peaceful", "easy", "normal", "hard")) {
+                DropField(t("难度"), difficulty, listOf("peaceful", "easy", "normal", "hard"), display = { t(it) }) {
                     difficulty = it
                 }
                 IntStepper(t("最大玩家"), maxPlayers, { maxPlayers = it }, 1, 200)
@@ -451,6 +451,7 @@ private fun DropField(
     label: String,
     value: String,
     options: List<String>,
+    display: (String) -> String = { it },
     onSelect: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -461,7 +462,7 @@ private fun DropField(
                 onClick = { expanded = true },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(value, Modifier.weight(1f), maxLines = 1,
+                Text(display(value), Modifier.weight(1f), maxLines = 1,
                     fontWeight = FontWeight.Normal)
                 // 箭头用固定尺寸图标，不再随文字长度被挤压变形
                 Icon(
@@ -477,7 +478,7 @@ private fun DropField(
             ) {
                 options.forEach { opt ->
                     DropdownMenuItem(
-                        text = { Text(opt) },
+                        text = { Text(display(opt)) },
                         onClick = { onSelect(opt); expanded = false },
                     )
                 }

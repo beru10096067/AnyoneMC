@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import dev.tinymcserver.app.core.i18n.isFailureLine
 import dev.tinymcserver.app.core.i18n.t
 import dev.tinymcserver.app.core.trigger.TriggerLogStore
 
@@ -41,7 +42,7 @@ fun TriggerLogScreen(nav: NavController, instanceId: String) {
     var lines by remember { mutableStateOf(TriggerLogStore.read(ctx, instanceId)) }
     var onlyFail by remember { mutableStateOf(false) }
 
-    val shown = if (onlyFail) lines.filter { it.contains("失败") } else lines
+    val shown = if (onlyFail) lines.filter(::isFailureLine) else lines
 
     Scaffold(
         topBar = {
@@ -85,7 +86,7 @@ fun TriggerLogScreen(nav: NavController, instanceId: String) {
                             line,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                            color = if (line.contains("失败")) MaterialTheme.colorScheme.error
+                            color = if (isFailureLine(line)) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.onSurface,
                         )
                     }

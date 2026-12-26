@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import dev.tinymcserver.app.core.model.GcPreset
 import dev.tinymcserver.app.core.model.InstanceState
+import dev.tinymcserver.app.core.model.label
 import dev.tinymcserver.app.core.model.JitPreset
 import dev.tinymcserver.app.core.net.NetUtil
 import dev.tinymcserver.app.core.runtime.JreSelfTest
@@ -211,14 +212,14 @@ fun ConsoleScreen(vm: AppViewModel, nav: NavController, id: String) {
             // ---------- 顶部：状态 + 告警（固定） ----------
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                 Text(
-                    t("状态：%s   端口 %s   ", st.state.name, inst.config.port) +
+                    t("状态：%s   端口 %s   ", st.state.label(), inst.config.port) +
                         t("玩家 %s/%s   内存 %s/%sMB", st.players, st.maxPlayers, st.memoryUsedMb, st.memoryMaxMb),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (st.pregen.isNotEmpty()) Text(st.pregen, style = MaterialTheme.typography.bodySmall)
                 Text(
                     t("局域网连接：%s : %s   ·   %s %s   ·   JRE %s",
-                        ip ?: "未连接", inst.config.port, inst.config.type.display,
+                        ip ?: t("未连接"), inst.config.port, inst.config.type.display,
                         inst.config.mcVersion, inst.config.jreMajor),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,

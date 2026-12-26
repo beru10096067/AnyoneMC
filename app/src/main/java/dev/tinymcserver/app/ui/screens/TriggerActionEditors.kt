@@ -181,7 +181,7 @@ fun ActionListEditor(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "${i + 1}. ${TriggerSpecs.actionLabel(a.type)}",
+                    "${i + 1}. ${t(TriggerSpecs.actionLabel(a.type))}",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,

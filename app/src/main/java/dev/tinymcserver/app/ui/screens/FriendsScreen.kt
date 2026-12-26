@@ -190,13 +190,13 @@ private fun SetupSteps(s: TunnelState) {
     }
     Step(2, now, ja("ログインして、承認する", "Log in and approve")) {
         Text(
-            ja("開いたページは英語です。\n・初めてなら、無料のアカウントを作る\n・ログインして、この端末（AnyoneMC）の追加を承認する\n・終わったら、このアプリに戻る",
-                "On the page that opened:\n- Create a free account if you don't have one\n- Log in and approve adding this device (AnyoneMC)\n- Then come back to this app"),
+            ja("開いたページは英語です。次の順に押します。\n・初めての人は「Create account」（メールアドレスとパスワードを決める）、2回目からは「Sign in」\n・「Continue」\n・「Add Agent」（名前はそのままで大丈夫）\n・ページを閉じて、このアプリに戻る",
+                "On the page that opened:\n- Tap Create account (or Sign in if you have one)\n- Tap Continue\n- Tap Add Agent (you can keep the name as is)\n- Close the page and come back to this app"),
         )
         if (s.problem == null) {
             Busy(
-                if (s.claimOpened) ja("ページは開けています。承認を待っています", "The page is open. Waiting for your approval")
-                else ja("ページが開かれるのを待っています", "Waiting for the page to be opened"),
+                if (s.claimOpened) ja("「Add Agent」が押されるのを待っています", "Waiting for you to tap Add Agent")
+                else ja("ログインを待っています", "Waiting for you to log in"),
             )
         }
         OutlinedButton(onClick = { if (url != null) open(ctx, url) }, modifier = Modifier.fillMaxWidth()) {

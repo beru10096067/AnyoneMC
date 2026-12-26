@@ -33,7 +33,7 @@ data class TunnelState(
     val linked: Boolean = false,
     /** 承認待ちの間だけ入る、ブラウザで開くページ */
     val claimUrl: String? = null,
-    /** 承認ページがブラウザで開かれ、あとは承認だけになった */
+    /** ログインして承認ページが開かれ、あとは承認だけになった（ログイン前の表示では変わらない） */
     val claimOpened: Boolean = false,
     val address: String? = null,
     val online: Boolean = false,

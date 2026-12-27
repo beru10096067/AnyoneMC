@@ -1,0 +1,146 @@
+package io.github.beru10096067.loadtest;
+
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.regex.*;
+
+/** 公式サーバー 1.20.1 を実際に動かして、起動・地形生成・Mobの処理を測る。Android の部品は使わない（PCでもそのまま動く）。 */
+final class ServerTest {
+    static final String JAR_URL = "https://piston-data.mojang.com/v1/objects/84194a2f286ef7c14ed7ce0090dba59902951553/server.jar";
+    static final String JAR_SHA1 = "84194a2f286ef7c14ed7ce0090dba59902951553";
+    static final int MOBS = 300;
+
+    static final class Result {
+        double startSec, idleCpu, genCps, genCpuMs, mobTickMs, mobTps;
+        int genChunks;
+        String error;
+    }
+
+    private final File dir;
+    private final ProcessBuilder pb;
+    private final Consumer<String> progress;
+    private final List<String> log = new ArrayList<>();
+    private final long hz;
+    private Process p;
+    private Writer in;
+    private String pid;
+
+    ServerTest(File dir, ProcessBuilder pb, long hz, Consumer<String> progress) {
+        this.dir = dir; this.pb = pb; this.hz = hz; this.progress = progress;
+    }
+
+    /** 失敗したときに原因を追えるよう、最後の数行を返す */
+    String tail() { synchronized (log) { return String.join("\n", log.subList(Math.max(0, log.size() - 15), log.size())); } }
+
+    Result run(double genSec, double mobSec) {
+        Result r = new Result();
+        try {
+            delete(new File(dir, "world"));
+            write("eula.txt", "eula=true\n");
+            write("server.properties", "server-port=25599\nserver-ip=127.0.0.1\nonline-mode=false\nlevel-seed=42\nmax-tick-time=-1\nspawn-monsters=false\nsync-chunk-writes=false\n");
+            long t0 = System.nanoTime();
+            p = pb.directory(dir).redirectErrorStream(true).start();
+            in = new OutputStreamWriter(p.getOutputStream());
+            Thread rd = new Thread(this::read); rd.setDaemon(true); rd.start();
+            await("Done \\(", 0, 300);
+            r.startSec = sec(t0);
+            pid = findPid();
+            if (pid == null) throw new IOException("サーバーのプロセスが見つかりません");
+            Thread.sleep(5000);
+
+            progress.accept("待機中のCPU");
+            double c0 = cpu(null); t0 = System.nanoTime(); Thread.sleep(8000);
+            r.idleCpu = (cpu(null) - c0) / sec(t0) * 100;
+
+            progress.accept("地形の生成（慣らし）");
+            for (int i = 0; i < 6; i++) tile(4000, i);
+            c0 = cpu(null); t0 = System.nanoTime(); int n = 0;
+            while (sec(t0) < genSec) {
+                tile(20000, n++); r.genChunks = n * 64;
+                progress.accept(String.format(Locale.US, "地形の生成 毎秒%.0fチャンク", r.genChunks / sec(t0)));
+            }
+            double w = sec(t0); r.genCps = r.genChunks / w; r.genCpuMs = (cpu(null) - c0) * 1000 / r.genChunks;
+
+            progress.accept("Mob" + MOBS + "体を配置");
+            cmd("gamerule doDaylightCycle false", "Gamerule"); cmd("gamerule doMobSpawning false", "Gamerule");
+            cmd("forceload add 4000 0 4127 127", "arked");
+            Thread.sleep(3000);
+            for (int i = 0; i < MOBS; i++) {
+                int x = 4004 + i % 15 * 8, z = 4 + i / 15 * 6;
+                cmd("execute positioned " + x + " 0 " + z + " positioned over motion_blocking run summon " + (i % 3 == 0 ? "villager" : "cow") + " ~ ~ ~ {PersistenceRequired:1b}", "Summoned|Unable");
+            }
+            Thread.sleep(8000);
+            progress.accept("Mob" + MOBS + "体の処理");
+            long k0 = ticks(); c0 = cpu("Server thread"); t0 = System.nanoTime();
+            Thread.sleep((long) (mobSec * 1000));
+            long k = ticks() - k0; w = sec(t0);
+            r.mobTickMs = (cpu("Server thread") - c0) * 1000 / Math.max(1, k); r.mobTps = k / w;
+        } catch (Exception e) {
+            r.error = String.valueOf(e.getMessage());
+        } finally {
+            stop();
+            delete(new File(dir, "world"));
+        }
+        return r;
+    }
+
+    void stop() {
+        Process q = p; if (q == null) return;
+        try { synchronized (this) { in.write("stop\n"); in.flush(); } if (q.waitFor(40, TimeUnit.SECONDS)) return; } catch (Exception ignored) { }
+        q.destroy(); try { if (!q.waitFor(5, TimeUnit.SECONDS)) q.destroyForcibly(); } catch (InterruptedException ignored) { }
+    }
+    void kill() { Process q = p; if (q != null) q.destroy(); }
+
+    /** 8×8チャンクを作る。返事の直後に続けて命令すると1tickが終わらなくなるので、少し待つ */
+    private void tile(int x0, int i) throws Exception {
+        int x = x0 + i % 8 * 128, z = i / 8 * 128; String a = x + " " + z + " " + (x + 127) + " " + (z + 127);
+        cmd("forceload add " + a, "arked"); cmd("forceload remove " + a, "arked"); Thread.sleep(50);
+    }
+    private long ticks() throws Exception {
+        Matcher m = Pattern.compile("The time is (\\d+)").matcher(cmd("time query gametime", "The time is")); m.find(); return Long.parseLong(m.group(1));
+    }
+    private String cmd(String c, String rx) throws Exception {
+        int from; synchronized (log) { from = log.size(); }
+        synchronized (this) { in.write(c + "\n"); in.flush(); }
+        return await(rx, from, 120);
+    }
+    private String await(String rx, int from, double limit) throws Exception {
+        Pattern q = Pattern.compile(rx); long t = System.nanoTime();
+        for (;;) {
+            synchronized (log) {
+                for (; from < log.size(); from++) if (q.matcher(log.get(from)).find()) return log.get(from);
+                if (!p.isAlive()) throw new IOException("サーバーが終了しました (" + p.exitValue() + ")");
+                log.wait(200);
+            }
+            if (sec(t) > limit) throw new IOException("時間切れ: " + rx);
+        }
+    }
+    private void read() {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+            String l; while ((l = r.readLine()) != null) synchronized (log) { log.add(l); log.notifyAll(); }
+        } catch (IOException ignored) { }
+    }
+    private static double sec(long t0) { return (System.nanoTime() - t0) / 1e9; }
+
+    /** このフォルダを一時フォルダに指定したjavaを探す */
+    private String findPid() {
+        String mark = "-Djava.io.tmpdir=" + new File(dir, "tmp").getAbsolutePath(); String[] l = new File("/proc").list();
+        if (l != null) for (String s : l) if (Character.isDigit(s.charAt(0))) try { if (text(new File("/proc/" + s + "/cmdline")).contains(mark)) return s; } catch (IOException ignored) { }
+        return null;
+    }
+    /** 使ったCPU時間（秒）。thread を渡すと、その名前のスレッドだけ */
+    private double cpu(String thread) throws IOException {
+        if (thread == null) return stat(new File("/proc/" + pid + "/stat"));
+        File[] ts = new File("/proc/" + pid + "/task").listFiles(); double s = 0;
+        if (ts != null) for (File t : ts) if (text(new File(t, "comm")).trim().equals(thread)) s += stat(new File(t, "stat"));
+        return s;
+    }
+    private double stat(File f) throws IOException { String s = text(f); String[] a = s.substring(s.lastIndexOf(')') + 2).split(" "); return (Long.parseLong(a[11]) + Long.parseLong(a[12])) / (double) hz; }
+    static String text(File f) throws IOException {
+        try (InputStream i = new FileInputStream(f)) { ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[8192]; int n; while ((n = i.read(b)) > 0) o.write(b, 0, n); return o.toString(); }
+    }
+    private void write(String n, String s) throws IOException { try (Writer w = new FileWriter(new File(dir, n))) { w.write(s); } }
+    static void delete(File f) { if (!java.nio.file.Files.isSymbolicLink(f.toPath())) { File[] l = f.listFiles(); if (l != null) for (File c : l) delete(c); } f.delete(); }
+}

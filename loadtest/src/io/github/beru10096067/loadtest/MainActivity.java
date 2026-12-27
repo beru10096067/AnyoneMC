@@ -21,11 +21,11 @@ import org.tukaani.xz.XZInputStream;
 
 /** ボタン1つで、サーバーに関係する負荷テストを全部順番に行う。 */
 public class MainActivity extends Activity {
-    // PCでの実測: 地形計算のうちGPUへ移せる分が生成CPU時間に占める割合と、公式の計算(Java)/この計測用CPU版の時間比
-    static final double SHARE = 0.52, JAVA_RATIO = 2.5;
+    /** 地形の生成の目標（毎秒チャンク数）。4人が別々の方向へ走っても追いつく目安 */
+    static final double GOAL = 30;
     static final String API = "https://api.github.com/repos/beru10096067/AnyoneMC/releases/tags/loadtest";
     static final int INK = 0xFF1B211A, SUB = 0xFF5C665A, GREEN = 0xFF2E7D32, GREY = 0xFFB4BCB0, BG = 0xFFF4F6F2, RED = 0xFFB3261E;
-    static final String[] STEPS = {"準備（初回はサーバーを取得、約50MB）", "GPUの確認", "CPU 1コア", "CPU全コア", "CPU全コア（使えるコアを広げる）", "GPU", "CPUとGPUを同時に使う", "メモリ", "保存", "本物のサーバー（全コア）", "本物のサーバー（速いコアだけ）", "本物のサーバー（今のまま）"};
+    static final String[] STEPS = {"準備（初回はサーバーを取得、約50MB）", "GPUの確認", "CPU 1コア", "CPU全コア", "GPU", "CPUとGPUを同時に使う", "メモリ", "保存", "本物のサーバー（GPU＋並列）", "本物のサーバー（並列だけ）", "本物のサーバー（今のアプリ）"};
 
     final Handler ui = new Handler(Looper.getMainLooper());
     LinearLayout steps, result, top;
@@ -132,20 +132,20 @@ public class MainActivity extends Activity {
         try { prepare(); step(0, "✓", ""); } catch (Exception e) { prep = String.valueOf(e.getMessage()); note("prepare " + e); step(0, "×", "取得できませんでした。通信を確認してください"); }
         bench(0, "info", "info", "info"); if (prep == null) step(0, "✓", ""); else step(0, "×", "サーバーの準備に失敗しました（通信と空き容量を確認）");
         boolean gpu = bench(1, "chk", "cmp", "gpu", "0", "cmp");
-        bench(2, "one", "cpu", "cpu", "10", "1"); bench(3, "all", "cpu", "cpu", "30", "0"); bench(4, "wide", "cpu", "wide", "15");
-        if (gpu) { bench(5, "gpu", "gpu", "gpu", "30"); bench(6, "mix", "gpu", "mix", "20"); } else { step(5, "×", "GPUを使えないため省略"); step(6, "×", "省略"); }
-        bench(7, "mem", "mem", "mem"); bench(8, "io", "io", "io", new File(getFilesDir(), "io.bin").getPath());
-        // 後に測るほどファイルの読み込みで有利になるので、比べる基準の「今のまま」を最後にする
-        ServerTest.Result[] r = new ServerTest.Result[3]; String[] mode = {"all", "fast", null};
-        for (int i = 0; i < 3; i++) if (prep != null || dead) step(9 + i, "×", "省略"); else r[i] = server(9 + i, mode[i]);
+        bench(2, "one", "cpu", "cpu", "10", "1"); bench(3, "all", "cpu", "cpu", "30", "0");
+        if (gpu) { bench(4, "gpu", "gpu", "gpu", "30"); bench(5, "mix", "gpu", "mix", "20"); } else { step(4, "×", "GPUを使えないため省略"); step(5, "×", "省略"); }
+        bench(6, "mem", "mem", "mem"); bench(7, "io", "io", "io", new File(getFilesDir(), "io.bin").getPath());
+        // 後に測るほどファイルの読み込みで有利になるので、比べる基準の「今のアプリ」を最後にする
+        ServerTest.Result[] r = new ServerTest.Result[3]; String[] mode = {"gpu", "chain", "fast"};
+        for (int i = 0; i < 3; i++) if (prep != null || dead) step(8 + i, "×", "省略"); else r[i] = server(8 + i, mode[i]);
         double t1 = temp(); if (!dead) ui.post(() -> show(r[2], r[1], r[0], t0, t1));
     }
     ServerTest.Result server(int i, String mode) {
         step(i, "▶", "起動中"); double t = temp(); ServerTest.Result r;
-        try { server = serverTest(i, mode); r = server.run(30, "all".equals(mode) ? 0 : 20); if (r.error != null) note("server error " + r.error + "\n" + server.tail()); }
+        try { server = serverTest(i, mode); r = server.run(30, "chain".equals(mode) ? 0 : 20); if (r.error != null) note("server error " + r.error + "\n" + server.tail()); }
         catch (Exception e) { note("server " + e); r = new ServerTest.Result(); r.error = String.valueOf(e.getMessage()); }
-        note(f("server%s cores %s start %.1fs idle %.1f%% gen %.2f cps %.1f cpu_ms (%d) mob %.2f ms %.2f tps temp %.1f->%.1f thermal %d", mode == null ? "" : "-" + mode, r.cores, r.startSec, r.idleCpu, r.genCps, r.genCpuMs, r.genChunks, r.mobTickMs, r.mobTps, t, temp(), thermal()));
-        note("  cpu_ms/chunk " + r.threads + (r.tuner.isEmpty() ? "" : "\n" + r.tuner.trim()));
+        note(f("server%s cores %s start %.1fs idle %.1f%% gen %.2f cps %.1f cpu_ms (%d) mob %.2f ms %.2f tps temp %.1f->%.1f thermal %d", "-" + mode, r.cores, r.startSec, r.idleCpu, r.genCps, r.genCpuMs, r.genChunks, r.mobTickMs, r.mobTps, t, temp(), thermal()));
+        note("  cpu_ms/chunk " + r.threads + (r.tuner.isEmpty() ? "" : "\n" + r.tuner.trim()) + (r.gpu.isEmpty() ? "" : "\n" + r.gpu.trim()));
         step(i, r.error == null ? "✓" : "×", r.error == null ? "" : r.error); return r;
     }
 
@@ -191,15 +191,20 @@ public class MainActivity extends Activity {
             boolean ok = p.waitFor(20, TimeUnit.SECONDS) && p.exitValue() == 0; note("agent " + (ok ? "ok" : "failed\n" + o)); return ok;
         } catch (Exception e) { note("agent " + e); return false; }
     }
-    /** 本体アプリの既定と同じ起動の仕方 */
+    /** 導入先のパスには「=」が入り、-agentpath ではそこから後ろがオプションと読まれるので、「=」の無い場所に置く */
+    File place(InputStream in, String name) throws IOException {
+        File f = new File(getFilesDir(), name); try (InputStream i = in; OutputStream o = new FileOutputStream(f)) { copy(i, o, null); } return f;
+    }
+    /** 本体アプリの既定と同じ起動の仕方。mode は fast=今のアプリ、chain=地表と洞窟を並列に作る、gpu=さらに地形をGPUで計算する */
     ServerTest serverTest(int step, String mode) throws Exception {
         String h = home().getPath(), d = srv().getPath(); long mx = Math.min(2048, Math.max(1024, ramMb() / 4));
-        // 導入先のパスには「=」が入り、-agentpath ではそこから後ろがオプションと読まれるので、「=」の無い場所に置く
-        File lib = new File(getFilesDir(), "libphone-agent.so");
-        try (InputStream i = new FileInputStream(getApplicationInfo().nativeLibraryDir + "/libphone-agent.so"); OutputStream o = new FileOutputStream(lib)) { copy(i, o, null); }
-        List<String> cmd = new ArrayList<>(); if (mode != null) cmd.addAll(Arrays.asList(getApplicationInfo().nativeLibraryDir + "/libbench_exec.so", "exec", mode));
+        String libs = getApplicationInfo().nativeLibraryDir;
+        List<String> cmd = new ArrayList<>(Arrays.asList(libs + "/libbench_exec.so", "exec", "fast"));
         cmd.addAll(Arrays.asList(h + "/bin/java", "-Xms512M", "-Xmx" + mx + "M", "-Dfile.encoding=UTF-8", "-Djava.awt.headless=true", "-Djava.io.tmpdir=" + d + "/tmp", "-Duser.home=" + d, "-XX:+PerfDisableSharedMem", "-XX:ErrorFile=" + d + "/hs_err.log", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=200", "-XX:+DisableExplicitGC"));
-        if (loads(env(new ProcessBuilder(h + "/bin/java", "-Xmx64M", "-agentpath:" + lib, "-version"), h, d))) cmd.add("-agentpath:" + lib);
+        List<String> agents = new ArrayList<>(); agents.add("-agentpath:" + place(new FileInputStream(libs + "/libphone-agent.so"), "libphone-agent.so"));
+        if (!mode.equals("fast")) agents.add("-agentpath:" + place(new FileInputStream(libs + "/libterrain.so"), "libterrain.so") + "=" + place(getAssets().open("terrain.jar"), "terrain.jar"));
+        for (String a : agents) if (loads(env(new ProcessBuilder(h + "/bin/java", "-Xmx64M", a, "-version"), h, d))) cmd.add(a);
+        if (mode.equals("chain")) cmd.add("-Danyone.terrain.off=true");
         cmd.addAll(Arrays.asList("-jar", d + "/server.jar", "nogui"));
         ProcessBuilder pb = env(new ProcessBuilder(cmd), h, d);
         JSONObject i = data.get("info.info"); long hz = i == null ? 100 : i.optLong("hz", 100);
@@ -218,7 +223,7 @@ public class MainActivity extends Activity {
     }
     double num(String k, String n) { JSONObject j = data.get(k); return j == null ? 0 : j.optDouble(n, 0); }
 
-    void show(ServerTest.Result s, ServerTest.Result w, ServerTest.Result all8, double t0, double t1) {
+    void show(ServerTest.Result s, ServerTest.Result w, ServerTest.Result g2, double t0, double t1) {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); start.setEnabled(true); start.setAlpha(1); start.setText("もう一度テストする");
         StringBuilder sum = new StringBuilder(); boolean sv = s != null && s.error == null; String title, sub; int col = INK;
         if (!sv) { title = "サーバーのテストは完了しませんでした"; sub = "ほかの結果は下に出ています。「結果をコピー」で原因を調べられます。"; col = RED; }
@@ -229,15 +234,19 @@ public class MainActivity extends Activity {
         }
         LinearLayout c = card(result, null); c.addView(text(title, 20, col, true)); add(c, text(sub, 15, INK, false), 4); sum.append(title).append('\n');
         if (sv) {
-            c = card(result, "本物のサーバー（1.20.1、今のまま）"); row(c, sum, "起動にかかった時間", f("%.0f秒", s.startSec)); row(c, sum, "地形の生成", f("毎秒 %.0fチャンク", s.genCps));
+            c = card(result, "本物のサーバー（1.20.1、今のアプリ）"); row(c, sum, "起動にかかった時間", f("%.0f秒", s.startSec)); row(c, sum, "地形の生成", f("毎秒 %.0fチャンク", s.genCps));
             row(c, sum, f("Mob %d体の処理", ServerTest.MOBS), f("%.1fミリ秒 / 50", s.mobTickMs)); row(c, sum, "1秒あたりの処理回数", f("%.1f / 20", s.mobTps)); row(c, sum, "待機中のCPU（1コア=100%）", f("%.0f%%", s.idleCpu));
         }
-        if (sv && w != null && w.error == null) {
-            c = card(result, "コアを広げたときのサーバー"); boolean al = all8 != null && all8.error == null; double mx = Math.max(Math.max(s.genCps, w.genCps), al ? all8.genCps : 0);
-            bar(c, "地形の生成（今のまま）", s.genCps, mx, f("毎秒%.0f", s.genCps), GREY); bar(c, "地形の生成（速いコアだけ）", w.genCps, mx, f("毎秒%.0f", w.genCps), GREEN); if (al) bar(c, "地形の生成（全コア）", all8.genCps, mx, f("毎秒%.0f", all8.genCps), GREY);
-            add(c, text("今のまま → 速いコアだけ" + (al ? " → 全コア" : ""), 13, SUB, false), 10);
-            row(c, sum, "生成（毎秒）", f("%.1f → %.1f", s.genCps, w.genCps) + (al ? f(" → %.1f", all8.genCps) : "")); row(c, sum, "1チャンクのCPU（ミリ秒）", f("%.0f → %.0f", s.genCpuMs, w.genCpuMs) + (al ? f(" → %.0f", all8.genCpuMs) : ""));
-            row(c, sum, "Mobの処理（ミリ秒）", f("%.1f → %.1f", s.mobTickMs, w.mobTickMs)); row(c, sum, "起動（秒）", f("%.0f → %.0f", s.startSec, w.startSec) + (al ? f(" → %.0f", all8.startSec) : ""));
+        if (sv && g2 != null && g2.error == null) {
+            boolean p = w != null && w.error == null; double mx = Math.max(GOAL, Math.max(Math.max(s.genCps, g2.genCps), p ? w.genCps : 0));
+            c = card(result, "GPUを使ったサーバー（試作）");
+            String t = !g2.gpuUsed ? "GPUは使われませんでした。" : g2.genCps >= GOAL ? "目標の毎秒30チャンクに届きました。" : f("目標の毎秒30チャンクまで、あと%.0f。", GOAL - g2.genCps);
+            add(c, text(t, 15, g2.gpuUsed && g2.genCps >= GOAL ? GREEN : INK, true), 4); sum.append(t).append('\n');
+            bar(c, "今のアプリ", s.genCps, mx, f("毎秒%.0f", s.genCps), GREY); if (p) bar(c, "地表と洞窟を並列に", w.genCps, mx, f("毎秒%.0f", w.genCps), GREY);
+            bar(c, "GPU＋並列", g2.genCps, mx, f("毎秒%.0f", g2.genCps), GREEN); bar(c, "目標", GOAL, mx, "毎秒30", GREY);
+            add(c, text("今のアプリ" + (p ? " → 並列" : "") + " → GPU＋並列", 13, SUB, false), 10);
+            row(c, sum, "生成（毎秒）", f("%.1f", s.genCps) + (p ? f(" → %.1f", w.genCps) : "") + f(" → %.1f", g2.genCps)); row(c, sum, "1チャンクのCPU（ミリ秒）", f("%.0f", s.genCpuMs) + (p ? f(" → %.0f", w.genCpuMs) : "") + f(" → %.0f", g2.genCpuMs));
+            row(c, sum, "起動（秒）", f("%.0f", s.startSec) + (p ? f(" → %.0f", w.startSec) : "") + f(" → %.0f", g2.startSec)); row(c, sum, "Mobの処理（ミリ秒、GPU＋並列）", f("%.1f → %.1f", s.mobTickMs, g2.mobTickMs));
         }
         double one = num("one.cpu", "cps"), all = num("all.cpu", "last"), g = num("gpu.gpu", "last"), ma = num("mix.cpu", "cps"), mg = num("mix.gpu", "cps");
         if (one > 0 && all > 0) {
@@ -245,12 +254,8 @@ public class MainActivity extends Activity {
             bar(c, "CPU 1コア", one, mx, f("%.0f", one), GREY); bar(c, "CPU全コア", all, mx, f("%.0f", all), GREY); if (g > 0) bar(c, "GPU", g, mx, f("%.0f", g), GREEN);
             row(c, sum, "CPU 1コア / 全コア / GPU", f("%.0f / %.0f / %.0f", one, all, g));
             row(c, sum, "全コアで使えたCPU", f("%.1f / %dコア分", num("all.cpu", "cpu") / Math.max(1, num("all.cpu", "wall")), cores));
-            if (data.containsKey("wide.wide")) { String a = data.get("wide.wide").optString("before").trim(), b2 = data.get("wide.wide").optString("after").trim(); row(c, sum, "使えるコアの番号", a.equals(b2) ? a : a + " → " + b2); row(c, sum, "コアを広げたとき", f("毎秒 %.0f（%.1fコア分）", num("wide.cpu", "cps"), num("wide.cpu", "cpu") / Math.max(1, num("wide.cpu", "wall")))); }
             if (ma > 0 && mg > 0) row(c, sum, "同時に使ったとき", f("CPU %+.0f%% / GPU %+.0f%%", (ma / num("all.cpu", "cps") - 1) * 100, (mg / num("gpu.gpu", "cps") - 1) * 100));
             if (data.containsKey("chk.cmp")) row(c, sum, "GPUの地形のずれ", f("%.0f / %,.0f", num("chk.cmp", "diff"), num("chk.cmp", "blocks")));
-            c = card(result, "生成を速くする方法の見込み（推定）"); double red = SHARE * (1 - num("gpu.gpu", "cpu_ms") / (num("one.cpu", "cpu_ms") * JAVA_RATIO)), sp = g > 0 ? Math.min(1 / (1 - red), g / (SHARE * all / JAVA_RATIO)) : 0, rw = 1 / (1 - SHARE * (1 - 1 / JAVA_RATIO)), m = Math.max(1, Math.max(sp, rw));
-            bar(c, "今のサーバー", 1, m, "1.0倍", GREY); if (g > 0) bar(c, "地形計算をGPUに移す", sp, m, f("%.1f倍", sp), GREEN); bar(c, "CPUのまま計算を書き直す", rw, m, f("%.1f倍", rw), GREY);
-            add(c, text("PCで測った処理の割合を使った推定です。", 13, SUB, false), 8); sum.append(f("推定: GPU %.2f倍 / 書き直し %.2f倍\n", sp, rw));
         }
         c = card(result, "メモリ・保存・温度");
         if (data.containsKey("mem.mem")) row(c, sum, "メモリの速さ", f("%.1f GB/秒（待ち %.0fナノ秒）", num("mem.mem", "gbs"), num("mem.mem", "ns")));

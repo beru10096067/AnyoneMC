@@ -15,7 +15,9 @@ final class ServerTest {
     static final class Result {
         double startSec, idleCpu, genCps, genCpuMs, mobTickMs, mobTps;
         int genChunks;
-        String error, cores = "", threads = "", tuner = "";
+        String error, cores = "", threads = "", tuner = "", gpu = "";
+        /** GPUで作った地形が公式と同じだと確かめ、使い続けた */
+        boolean gpuUsed;
     }
 
     private final File dir;
@@ -88,7 +90,7 @@ final class ServerTest {
         } catch (Exception e) {
             r.error = String.valueOf(e.getMessage());
         } finally {
-            synchronized (log) { for (String l : log) if (l.contains("phone-agent")) r.tuner += l + "\n"; }
+            synchronized (log) { for (String l : log) { if (l.contains("phone-agent")) r.tuner += l + "\n"; if (l.contains("] GPU")) { r.gpu += l.substring(l.indexOf("] GPU") + 2) + "\n"; r.gpuUsed = (r.gpuUsed || l.contains(": OK")) && !l.contains(": NG"); } } }
             stop();
             delete(new File(dir, "world"));
         }

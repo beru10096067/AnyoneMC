@@ -2,6 +2,7 @@ package dev.tinymcserver.app.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -113,8 +117,7 @@ fun CreateWizardScreen(vm: AppViewModel, nav: NavController, editId: String?) {
     var showEula by remember { mutableStateOf(false) }
     var eulaAccepted by remember { mutableStateOf(editId != null && EulaManager.isAccepted(Paths.instanceDir(ctx, editId))) }
 
-    val autoJre = if (mcVersion.isBlank()) base.jreMajor else (VersionUtil.recommendJre(mcVersion)?.major ?: 0)
-    val jreSupported = VersionUtil.isSupported(mcVersion)
+    val autoJre = if (mcVersion.isBlank()) base.jreMajor else VersionUtil.recommendJre(mcVersion).major
     val effectiveJre = (if (jreAutoOverride) jreManual else autoJre).takeIf { it > 0 } ?: 21
 
     val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -179,14 +182,14 @@ fun CreateWizardScreen(vm: AppViewModel, nav: NavController, editId: String?) {
                     }
                     mcVersion = ""
                 }
-                DropField(
+                VersionField(
                     t("MC 版本") + if (loadingVersions) t("（加载中…）") else t("（%s 个）", versions.size),
                     mcVersion.ifBlank { t("点击选择") },
-                    if (includeTesting) versions.take(600) else versions.take(200),
+                    versions,
                 ) { mcVersion = it }
                 if (includeTesting) {
                     Text(
-                        t("快照、预发布与远古测试版；可能损坏存档，建议先备份世界"),
+                        t("快照与预发布版；可能损坏存档，建议先备份世界"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -230,11 +233,10 @@ fun CreateWizardScreen(vm: AppViewModel, nav: NavController, editId: String?) {
                 DropField(
                     "JRE" + when {
                         !jreAutoOverride && autoJre > 0 -> t("（自动匹配：JRE %s）", autoJre)
-                        !jreSupported -> t("（该版本无可用 JRE）")
                         else -> ""
                     },
                     "JRE $effectiveJre",
-                    listOf(t("自动匹配 (JRE %s)", effectiveJre), "JRE 17", "JRE 21", "JRE 25"),
+                    listOf(t("自动匹配 (JRE %s)", effectiveJre), "JRE 8", "JRE 17", "JRE 21", "JRE 25"),
                 ) { sel ->
                     if (sel.startsWith(t("自动"))) {
                         jreAutoOverride = false
@@ -242,13 +244,6 @@ fun CreateWizardScreen(vm: AppViewModel, nav: NavController, editId: String?) {
                         jreAutoOverride = true
                         jreManual = sel.removePrefix("JRE ").trim().toIntOrNull() ?: effectiveJre
                     }
-                }
-                if (!jreSupported) {
-                    Text(
-                        t("⚠️ MC 1.16 及更早需要 Java 8，本版本已不再内置 JRE 8（Android 上没有干净的独立来源）；请选择 1.17 及以上版本。"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
                 }
             }
 
@@ -362,7 +357,6 @@ fun CreateWizardScreen(vm: AppViewModel, nav: NavController, editId: String?) {
             }
 
             Button(
-                enabled = jreSupported,
                 onClick = {
                     if (type != ServerType.VANILLA && !eulaAccepted) {
                         vm.toast(t("请先同意 Mojang EULA"))
@@ -485,4 +479,41 @@ private fun DropField(
             }
         }
     }
+}
+
+/** バージョンは数百個あるので、絞り込みのできる一覧から選ぶ */
+@Composable
+private fun VersionField(label: String, value: String, versions: List<String>, onSelect: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(value, Modifier.weight(1f), maxLines = 1, fontWeight = FontWeight.Normal)
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(24.dp))
+        }
+    }
+    if (!open) return
+    var filter by remember { mutableStateOf("") }
+    val shown = versions.filter { it.contains(filter.trim(), ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(label) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = filter,
+                    onValueChange = { filter = it },
+                    label = { Text(t("输入版本号筛选（如 1.12）")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(Modifier.fillMaxWidth().height(360.dp).padding(top = 8.dp)) {
+                    items(shown) { v ->
+                        Text(v, Modifier.fillMaxWidth().clickable { onSelect(v); open = false }.padding(vertical = 12.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text(t("关闭")) } },
+    )
 }

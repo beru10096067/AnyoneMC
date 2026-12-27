@@ -85,7 +85,7 @@ enum class JitPreset(val key: String, private val displayZh: String, private val
     DEFAULT("default", "默认（C1 + C2 分层编译）", "性能最好，若崩溃则往下换", emptyList()),
     C2_ONLY("c2", "只用 C2（关分层编译）", "-XX:-TieredCompilation，性能接近默认", listOf("-XX:-TieredCompilation")),
     NO_BG("nobg", "关后台编译", "-XX:-BackgroundCompilation，编译改在业务线程同步做", listOf("-XX:-BackgroundCompilation")),
-    ONE_COMPILER("one", "单编译线程", "-XX:CICompilerCount=1，排除编译线程并发问题", listOf("-XX:CICompilerCount=1")),
+    ONE_COMPILER("one", "单编译线程", "-XX:CICompilerCount=1，排除编译线程并发问题", listOf("-XX:CICompilerCount=1", "-XX:-TieredCompilation")),
     INTERPRET("interpret", "纯解释执行（最稳，最慢）", "-Xint，完全不用 JIT；已实测稳定可跑", listOf("-Xint"));
 
     /** 显示名（随当前语言变化） */

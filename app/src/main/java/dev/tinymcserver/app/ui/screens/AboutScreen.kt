@@ -107,10 +107,10 @@ fun AboutScreen(nav: NavController) {
             Bullet(t("MC 26.x 及以后 → JRE 25"))
             Bullet("MC 1.20.5 ~ 1.21.x → JRE 21")
             Bullet("MC 1.17 ~ 1.20.4 → JRE 17")
-            Bullet(t("MC 1.16 及更早 → 需要 Java 8，本版本不再内置（现代服务端均要求 1.17+）"))
+            Bullet(t("MC 1.16 及更早 → JRE 8"))
 
             Section(t("说明"))
-            Bullet(t("JRE 来自 Termux 官方仓库的 OpenJDK 二进制包，按需裁剪后打包。"))
+            Bullet(t("JRE 17/21/25 来自 Termux 官方仓库，JRE 8 来自 FoldCraftLauncher，均为 OpenJDK，按需裁剪后打包。"))
             Bullet(t("不内置任何 Mojang / Minecraft 二进制或游戏资源，仅提供下载与启动。"))
             Bullet(t("服务端 jar 均从官方或授权源获取，使用须遵守 Minecraft EULA。"))
             Bullet(t("内置 OpenJDK 遵循 GPLv2 + Classpath Exception；完整来源与修改说明见项目 NOTICE。"))

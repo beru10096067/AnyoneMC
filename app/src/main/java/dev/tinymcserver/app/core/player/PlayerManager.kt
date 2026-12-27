@@ -36,12 +36,21 @@ object PlayerManager {
         }
     }
 
-    fun whitelist(ctx: Context, id: String) = readNames(file(ctx, id, "whitelist.json"), "name")
-    fun ops(ctx: Context, id: String) = readNames(file(ctx, id, "ops.json"), "name")
+    /** 1.7.5 以前の名簿。1行に1人で、BAN の名簿は「名前|日時|…」 */
+    internal fun readOldNames(f: File): List<Player> {
+        if (!f.isFile) return emptyList()
+        return f.readLines().map { it.substringBefore('|').trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }.map { Player(it) }
+    }
+
+    fun whitelist(ctx: Context, id: String) =
+        readNames(file(ctx, id, "whitelist.json"), "name").ifEmpty { readOldNames(file(ctx, id, "white-list.txt")) }
+    fun ops(ctx: Context, id: String) =
+        readNames(file(ctx, id, "ops.json"), "name").ifEmpty { readOldNames(file(ctx, id, "ops.txt")) }
     fun banned(ctx: Context, id: String) =
         readNames(file(ctx, id, "banned-players.json"), "name").ifEmpty {
             readNames(file(ctx, id, "banned-ips.json"), "ip")
-        }
+        }.ifEmpty { readOldNames(file(ctx, id, "banned-players.txt")) }
 
     /**
      * 玩家列表：以 usercache.json（服务端记录的所有登录过的玩家）为底，

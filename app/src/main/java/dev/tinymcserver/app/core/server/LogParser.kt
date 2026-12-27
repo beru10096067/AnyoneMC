@@ -7,6 +7,11 @@ object LogParser {
 
     enum class Severity { INFO, WARN, ERROR, PLAIN }
 
+    private val styleRe = Regex("§[0-9a-fk-or]")
+
+    /** Forge 1.8〜1.12 などは文字の装飾もログに出す（Saved the world§r）。判定と表示の前に外す */
+    fun stripStyle(line: String): String = if ('§' in line) line.replace(styleRe, "") else line
+
     private val playersRe =
         Regex("There are (\\d+) of a max of (\\d+) players online")
     // 名字不限定 ASCII：离线服务器允许中文/特殊字符的名字。
@@ -15,14 +20,18 @@ object LogParser {
     private val joinRe = Regex("\\]: (?:System chat: )?(\\S{1,32}) joined the game")
     private val leaveRe = Regex("\\]: (?:System chat: )?(\\S{1,32}) left the game")
 
+    // 1.6 以前は「joined the game」がログに出ない。例: 2013-07-05 12:00:00 [INFO] Steve[/192.168.0.2:50000] logged in with entity id 1 at (…)
+    private val oldJoinRe = Regex("^\\S+ \\S+ \\[INFO\\] (?:\\[Minecraft-Server\\] )?(\\S{1,32}?) ?\\[/[^\\]]*\\] logged in with entity id")
+    private val oldLeaveRe = Regex("^\\S+ \\S+ \\[INFO\\] (?:\\[Minecraft-Server\\] )?(\\S{1,32}) lost connection: ")
+
     /** 返回 (在线人数, 上限) */
     fun playersOnline(line: String): Pair<Int, Int>? {
         val m = playersRe.find(line) ?: return null
         return (m.groupValues[1].toIntOrNull() ?: 0) to (m.groupValues[2].toIntOrNull() ?: 0)
     }
 
-    fun join(line: String): String? = joinRe.find(line)?.groupValues?.get(1)
-    fun leave(line: String): String? = leaveRe.find(line)?.groupValues?.get(1)
+    fun join(line: String): String? = (joinRe.find(line) ?: oldJoinRe.find(line))?.groupValues?.get(1)
+    fun leave(line: String): String? = (leaveRe.find(line) ?: oldLeaveRe.find(line))?.groupValues?.get(1)
 
     /** 服务端就绪 */
     fun isReady(line: String): Boolean =
@@ -30,10 +39,13 @@ object LogParser {
 
     private val unknownCommandRe = Regex("Unknown command|Unknown or incomplete command|Incorrect argument")
 
-    /** `save-all flush` 的结果：true = 已写盘，false = 服务端不支持该命令，null = 与保存无关的行 */
+    // 1.13 起 "Saved the game"，1.3 ~ 1.12 "Saved the world"，1.2.5 "Save complete."
+    private val savedRe = Regex("(?:Saved the game|Saved the world|CONSOLE: Save complete\\.)$")
+
+    /** 存盘命令的结果：true = 已写盘，false = 服务端不支持该命令，null = 与保存无关的行 */
     fun saveResult(line: String): Boolean? = when {
         line.contains('<') -> null // 聊天行
-        line.trimEnd().endsWith("Saved the game") -> true
+        savedRe.containsMatchIn(line.trimEnd()) -> true
         unknownCommandRe.containsMatchIn(line) -> false
         else -> null
     }

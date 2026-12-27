@@ -24,8 +24,13 @@ object LaunchArgs {
             // 控制台走普通 stdin / stdout：不让 jline 去探测 Android 上不存在的终端
             args += "-Dterminal.jline=false"
             args += "-Dterminal.ansi=false"
-            // @文件 由 java 启动器自己展开；其中的 libraries/… 是相对路径，工作目录必须是实例目录
-            args += "@${jar.absolutePath}"
+            // 其中的 libraries/… 是相对路径，工作目录必须是实例目录
+            if (LegacyServer.applies(cfg)) {
+                // Java 8 的启动器不认识 @文件，直接写进命令行
+                args += runCatching { jar.readText() }.getOrDefault("").trim().split(' ')
+            } else {
+                args += "@${jar.absolutePath}"
+            }
         } else {
             args += "-jar"
             args += jar.absolutePath
@@ -59,7 +64,13 @@ object LaunchArgs {
             // 覆盖各版本 JDK 的库布局：JDK 8 的 libjli.so 位于 lib/aarch64/jli，
             // JDK 9~13 位于 lib/jli，JDK 14+ 位于 lib 与 lib/<arch>/server。
             // 缺了 lib/<arch>/jli 会导致 JDK 8 直接报 "library libjli.so not found"。
-            env["LD_LIBRARY_PATH"] =
+            // JDK 8 的启动器要求 server 目录排在最前面，否则会改好环境变量后把自己重新执行一遍
+            val jdk8 = if (File(home, "lib/aarch64/server").isDirectory) {
+                "$home/lib/aarch64/server:$home/lib/aarch64:$home/../lib/aarch64:"
+            } else {
+                ""
+            }
+            env["LD_LIBRARY_PATH"] = jdk8 +
                 "$home/lib:$home/lib/jli:$home/lib/server:$home/lib/aarch64:" +
                     "$home/lib/aarch64/jli:$home/lib/aarch64/server:" +
                     (env["LD_LIBRARY_PATH"] ?: "")
@@ -97,6 +108,7 @@ object LaunchArgs {
         args += "-XX:+PerfDisableSharedMem"
         // 关键：崩溃报告直接写进实例目录，否则默认落在工作目录/未知位置
         args += "-XX:ErrorFile=${File(instanceDir, "hs_err_%p.log").absolutePath}"
+        args += LegacyServer.jvmArgs(cfg, instanceDir)
         // 服务端自带的 JNA 是 glibc 版，Android 上一定加载失败；若实例目录里有 bionic 版
         // jnidispatch（由 JnaCompat 准备），让它优先被加载，oshi 才能正常工作。
         val jnaLib = File(instanceDir, "jna/libjnidispatch.so")

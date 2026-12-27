@@ -115,6 +115,7 @@ object JreSelfTest {
         mcVersion: String,
         onProgress: (String) -> Unit,
     ): String {
+        if (major < 17) return t("=== ④ 深度探测 jar ===\nJRE %s 太旧（需 17+），跳过。\n\n", major)
         val jar = ensureProbeJar(ctx) ?: return t("APK 内缺少 %s", PROBE_ASSET)
         val home = Paths.jreHome(ctx, major)
         val cmds = series()

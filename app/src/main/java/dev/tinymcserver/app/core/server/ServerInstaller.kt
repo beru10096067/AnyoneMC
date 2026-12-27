@@ -2,6 +2,7 @@ package dev.tinymcserver.app.core.server
 
 import android.content.Context
 import dev.tinymcserver.app.core.model.ServerInstance
+import dev.tinymcserver.app.core.model.ServerType
 import dev.tinymcserver.app.core.net.Http
 import dev.tinymcserver.app.core.storage.Paths
 import dev.tinymcserver.app.core.storage.Settings
@@ -30,9 +31,20 @@ object ServerInstaller {
         val info = ServerProvider.serverDownload(instance.config.type, instance.config.mcVersion)
         onProgress(0.02f, t("下载 %s %s", instance.config.type.display, instance.config.mcVersion))
         fetch(info, jar, isCancelled, onProgress)
+        if (instance.config.type == ServerType.PAPER && instance.config.mcVersion in PAPER_DEAD_LINK) {
+            val original = File(dir, "cache/mojang_${instance.config.mcVersion}.jar")
+            original.parentFile?.mkdirs()
+            fetch(
+                ServerProvider.serverDownload(ServerType.VANILLA, instance.config.mcVersion),
+                original, isCancelled, onProgress,
+            )
+        }
         onProgress(1f, t("完成"))
         jar
     }
+
+    /** この2版の Paper は、初回起動時に本家サーバーを今は無い場所から取ろうとして失敗する。先に正しい場所から取って置いておく */
+    private val PAPER_DEAD_LINK = setOf("1.12", "1.12.1")
 
     /** 下载 [info] 到 [dest]，并与上游公布的摘要比对 */
     internal fun fetch(

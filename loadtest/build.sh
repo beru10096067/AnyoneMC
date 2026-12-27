@@ -4,7 +4,7 @@
 #   KS / KSP     … 署名鍵(別名 k)と、パスワードを書いたファイル（リポジトリには入れない）
 # 使い方: loadtest/build.sh 出力.apk
 set -euo pipefail
-cd "$(dirname "$0")"; OUTAPK=$(realpath -m "$1"); W=$(pwd)/build; rm -rf "$W/out"; mkdir -p "$W/out/lib/arm64-v8a" "$W/out/cls" "$W/gen" "$W/out/assets"
+OUTAPK=$(realpath -m "$1"); KS=$(realpath "$KS"); KSP=$(realpath "$KSP"); cd "$(dirname "$0")"; W=$(pwd)/build; rm -rf "$W/out"; mkdir -p "$W/out/lib/arm64-v8a" "$W/out/cls" "$W/gen" "$W/out/assets"
 BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1); AJ=$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1); CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
 get() { [ -f "$W/$1" ] && echo "$3  $W/$1" | sha1sum -c --quiet 2>/dev/null || { curl -fsSL --retry 5 --retry-all-errors "$2" -o "$W/$1"; echo "$3  $W/$1" | sha1sum -c --quiet; }; }
 get server.jar https://piston-data.mojang.com/v1/objects/84194a2f286ef7c14ed7ce0090dba59902951553/server.jar 84194a2f286ef7c14ed7ce0090dba59902951553

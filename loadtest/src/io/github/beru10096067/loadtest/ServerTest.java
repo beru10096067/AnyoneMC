@@ -48,8 +48,8 @@ final class ServerTest {
             r.startSec = sec(t0);
             pid = findPid();
             if (pid == null) throw new IOException("サーバーのプロセスが見つかりません");
-            for (String l : text(new File("/proc/" + pid + "/status")).split("\n")) if (l.startsWith("Cpus_allowed_list:")) r.cores = l.substring(18).trim();
-            Thread.sleep(5000);
+            r.cores = cores();
+            Thread.sleep(20000);
 
             progress.accept("待機中のCPU");
             double c0 = cpu(null); t0 = System.nanoTime(); Thread.sleep(8000);
@@ -78,6 +78,7 @@ final class ServerTest {
             Thread.sleep((long) (mobSec * 1000));
             long k = ticks() - k0; w = sec(t0);
             r.mobTickMs = (cpu("Server thread") - c0) * 1000 / Math.max(1, k); r.mobTps = k / w;
+            String end = cores(); if (!end.equals(r.cores)) r.cores += "→" + end;
         } catch (Exception e) {
             r.error = String.valueOf(e.getMessage());
         } finally {
@@ -130,6 +131,13 @@ final class ServerTest {
         String mark = "-Djava.io.tmpdir=" + new File(dir, "tmp").getAbsolutePath(); String[] l = new File("/proc").list();
         if (l != null) for (String s : l) if (Character.isDigit(s.charAt(0))) try { if (text(new File("/proc/" + s + "/cmdline")).contains(mark)) return s; } catch (IOException ignored) { }
         return null;
+    }
+    /** ゲーム本体のスレッドが使えるコアの番号。途中で端末に変えられることがある */
+    private String cores() throws IOException {
+        File[] ts = new File("/proc/" + pid + "/task").listFiles();
+        if (ts != null) for (File t : ts) if (text(new File(t, "comm")).trim().equals("Server thread"))
+            for (String l : text(new File(t, "status")).split("\n")) if (l.startsWith("Cpus_allowed_list:")) return l.substring(18).trim();
+        return "?";
     }
     /** 使ったCPU時間（秒）。thread を渡すと、その名前のスレッドだけ */
     private double cpu(String thread) throws IOException {

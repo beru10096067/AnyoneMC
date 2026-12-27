@@ -17,6 +17,6 @@
 #define W_COL 0
 #define W_PSL (NCOL*4)
 #define W_AQS (W_PSL+NCOL)
-#define W_COR (W_AQS+NAQ)
+#define W_COR (W_AQS+NAQ*2)
 #define W_SIZE (W_COR+NCOR*8)
 #define OUT_WORDS (128*384*32)

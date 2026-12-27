@@ -8,7 +8,9 @@ OUTAPK=$(realpath -m "$1"); KS=$(realpath "$KS"); KSP=$(realpath "$KSP"); cd "$(
 BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1); AJ=$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1); CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
 get() { [ -f "$W/$1" ] && echo "$3  $W/$1" | sha1sum -c --quiet 2>/dev/null || { curl -fsSL --retry 5 --retry-all-errors "$2" -o "$W/$1"; echo "$3  $W/$1" | sha1sum -c --quiet; }; }
 get server.jar https://piston-data.mojang.com/v1/objects/84194a2f286ef7c14ed7ce0090dba59902951553/server.jar 84194a2f286ef7c14ed7ce0090dba59902951553
-get xz.jar "${MAVEN:-https://repo.maven.apache.org/maven2}/org/tukaani/xz/1.9/xz-1.9.jar" 1ea4bec1a921180164852c65006d928617bd2caf
+MAVEN=${MAVEN:-https://repo.maven.apache.org/maven2}
+get xz.jar "$MAVEN/org/tukaani/xz/1.9/xz-1.9.jar" 1ea4bec1a921180164852c65006d928617bd2caf
+get asm.jar "$MAVEN/org/ow2/asm/asm/9.6/asm-9.6.jar" aa205cf0a06dbd8e04ece91c0b37c3f5d567546a
 [ -d "$W/data" ] || { unzip -qp "$W/server.jar" META-INF/versions/1.20.1/server-1.20.1.jar > "$W/inner.jar"; unzip -qo "$W/inner.jar" 'data/minecraft/worldgen/*' -d "$W"; }
 # 地形計算のコードと表（Mojangの設定から作るので、生成物はコミットしない）
 python3 native/gen.py "$W/data/minecraft/worldgen" "$W/gen"
@@ -19,6 +21,14 @@ for i in 0 1 2 3; do
   python3 -c 'import struct,sys;d=open(sys.argv[1],"rb").read();print("static const uint32_t SPV%s[]={%s};"%(sys.argv[2],",".join(map(str,struct.unpack("<%dI"%(len(d)//4),d)))))' "$W/gen/p$i.spv" $i >> "$W/gen/gen_spv.h"
 done
 "$CC"/aarch64-linux-android26-clang++ -O3 -std=c++17 -static-libstdc++ -Wl,-z,max-page-size=16384 -s -pie -fPIE -I"$W/gen" -Inative native/bench.cpp -ldl -o "$W/out/lib/arm64-v8a/libbench_exec.so"
+# サーバーの地形計算をGPUに差し替える部品（JVMTIエージェントと、それが読み込む terrain.jar）
+JH=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
+"$CC"/aarch64-linux-android26-clang++ -O3 -std=c++17 -static-libstdc++ -Wl,-z,max-page-size=16384 -s -shared -fPIC -fvisibility=hidden -I"$JH/include" -I"$JH/include/linux" -I"$W/gen" -Inative native/agent.cpp -ldl -o "$W/out/lib/arm64-v8a/libterrain.so"
+rm -rf "$W/srv" "$W/t"; mkdir -p "$W/srv" "$W/t/hook"; unzip -qo "$W/server.jar" 'META-INF/libraries/*' 'META-INF/versions/*' -d "$W/srv"
+find "$W/srv" -name 'server-1.20.1.jar' -exec zip -qd {} 'META-INF/*.SF' 'META-INF/*.RSA' \;
+javac -nowarn --release 17 -cp "$W/asm.jar" -d "$W/t" terrain/patcher/terrain/Patcher.java
+javac -nowarn --release 17 -proc:none -cp "$(find "$W/srv" -name '*.jar' | tr '\n' ':')" -d "$W/t/hook" terrain/hook/AnyoneTerrain.java
+cp terrain/LICENSE-ASM.txt "$W/t/"; (cd "$W/t" && unzip -qo "$W/asm.jar" 'org/objectweb/asm/*' && zip -qr "$W/out/assets/terrain.jar" .)
 # 本体と同じJavaと、待機中のCPUを減らす部品
 cp ../app/src/main/assets/agent/libphone-agent.so "$W/out/lib/arm64-v8a/"
 cp ../app/src/main/assets/jre/jre17/universal.tar.xz "$W/out/assets/jre17.tar.xz"

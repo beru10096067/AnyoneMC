@@ -22,3 +22,6 @@ release.keystore
 # OS
 .DS_Store
 Thumbs.db
+
+# 負荷テストアプリの生成物
+loadtest/build/

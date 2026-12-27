@@ -15,7 +15,7 @@ final class ServerTest {
     static final class Result {
         double startSec, idleCpu, genCps, genCpuMs, mobTickMs, mobTps;
         int genChunks;
-        String error, cores = "";
+        String error, cores = "", threads = "", tuner = "";
     }
 
     private final File dir;
@@ -34,6 +34,7 @@ final class ServerTest {
     /** 失敗したときに原因を追えるよう、最後の数行を返す */
     String tail() { synchronized (log) { return String.join("\n", log.subList(Math.max(0, log.size() - 15), log.size())); } }
 
+    /** mobSec が 0 なら、待機中と Mob は測らない */
     Result run(double genSec, double mobSec) {
         Result r = new Result();
         try {
@@ -48,21 +49,26 @@ final class ServerTest {
             r.startSec = sec(t0);
             pid = findPid();
             if (pid == null) throw new IOException("サーバーのプロセスが見つかりません");
-            r.cores = cores();
-            Thread.sleep(20000);
-
-            progress.accept("待機中のCPU");
-            double c0 = cpu(null); t0 = System.nanoTime(); Thread.sleep(8000);
-            r.idleCpu = (cpu(null) - c0) / sec(t0) * 100;
+            r.cores = cores("Server thread");
+            double c0;
+            if (mobSec > 0) {
+                progress.accept("待機中のCPU"); Thread.sleep(20000);
+                c0 = cpu(null); t0 = System.nanoTime(); Thread.sleep(8000);
+                r.idleCpu = (cpu(null) - c0) / sec(t0) * 100;
+            }
 
             progress.accept("地形の生成（慣らし）");
             for (int i = 0; i < 6; i++) tile(4000, i);
-            c0 = cpu(null); t0 = System.nanoTime(); int n = 0;
+            Map<String, Double> g0 = groups(); c0 = cpu(null); t0 = System.nanoTime(); int n = 0;
             while (sec(t0) < genSec) {
                 tile(20000, n++); r.genChunks = n * 64;
                 progress.accept(String.format(Locale.US, "地形の生成 毎秒%.0fチャンク", r.genChunks / sec(t0)));
             }
             double w = sec(t0); r.genCps = r.genChunks / w; r.genCpuMs = (cpu(null) - c0) * 1000 / r.genChunks;
+            Map<String, Double> g1 = groups(); StringBuilder g = new StringBuilder();
+            for (Map.Entry<String, Double> e : g1.entrySet()) { double v = (e.getValue() - g0.getOrDefault(e.getKey(), 0.0)) * 1000 / r.genChunks; if (v >= 1) g.append(String.format(Locale.US, "%s=%.0f ", e.getKey(), v)); }
+            r.threads = g.toString().trim() + " / 作業役のコア " + cores("Worker-Main-");
+            if (mobSec <= 0) return r;
 
             progress.accept("Mob" + MOBS + "体を配置");
             cmd("gamerule doDaylightCycle false", "Gamerule"); cmd("gamerule doMobSpawning false", "Gamerule");
@@ -78,10 +84,11 @@ final class ServerTest {
             Thread.sleep((long) (mobSec * 1000));
             long k = ticks() - k0; w = sec(t0);
             r.mobTickMs = (cpu("Server thread") - c0) * 1000 / Math.max(1, k); r.mobTps = k / w;
-            String end = cores(); if (!end.equals(r.cores)) r.cores += "→" + end;
+            String end = cores("Server thread"); if (!end.equals(r.cores)) r.cores += "→" + end;
         } catch (Exception e) {
             r.error = String.valueOf(e.getMessage());
         } finally {
+            synchronized (log) { for (String l : log) if (l.contains("phone-agent")) r.tuner += l + "\n"; }
             stop();
             delete(new File(dir, "world"));
         }
@@ -133,11 +140,17 @@ final class ServerTest {
         return null;
     }
     /** ゲーム本体のスレッドが使えるコアの番号。途中で端末に変えられることがある */
-    private String cores() throws IOException {
+    private String cores(String name) throws IOException {
         File[] ts = new File("/proc/" + pid + "/task").listFiles();
-        if (ts != null) for (File t : ts) if (text(new File(t, "comm")).trim().equals("Server thread"))
+        if (ts != null) for (File t : ts) if (text(new File(t, "comm")).startsWith(name))
             for (String l : text(new File(t, "status")).split("\n")) if (l.startsWith("Cpus_allowed_list:")) return l.substring(18).trim();
         return "?";
+    }
+    /** スレッドの種類（番号を除いた名前）ごとのCPU時間（秒） */
+    private Map<String, Double> groups() {
+        Map<String, Double> m = new TreeMap<>(); File[] ts = new File("/proc/" + pid + "/task").listFiles();
+        if (ts != null) for (File t : ts) try { m.merge(text(new File(t, "comm")).trim().replaceAll("[-# ]*\\d+$", ""), stat(new File(t, "stat")), Double::sum); } catch (IOException ignored) { }
+        return m;
     }
     /** 使ったCPU時間（秒）。thread を渡すと、その名前のスレッドだけ */
     private double cpu(String thread) throws IOException {

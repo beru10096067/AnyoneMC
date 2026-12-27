@@ -180,7 +180,12 @@ static int ioTest(const char*path){
 static std::string allowed(){cpu_set_t c;CPU_ZERO(&c);sched_getaffinity(0,sizeof c,&c);std::string a;for(int i=0;i<64;i++)if(CPU_ISSET(i,&c))a+=std::to_string(i)+" ";return a;}
 static std::string line(const char*p){char l[200]="";if(FILE*h=fopen(p,"r")){if(!fgets(l,200,h))l[0]=0;fclose(h);}l[strcspn(l,"\n")]=0;return l;}
 // 使えるコアの指定を全コアに広げてから測る。OSが許した分だけ広がる
-static int widen(){cpu_set_t c;CPU_ZERO(&c);for(int i=0;i<sysconf(_SC_NPROCESSORS_CONF)&&i<64;i++)CPU_SET(i,&c);return sched_setaffinity(0,sizeof c,&c)?errno:0;}
+static long num(const char*f,int i){char p[96];snprintf(p,96,f,i);return atol(line(p).c_str());}
+// 使えるコアを広げる。fast なら、一番遅い組のコアを除く（全部同じ性能なら全コア）
+static int widen(bool fast=false){
+ int n=std::min<int>(64,sysconf(_SC_NPROCESSORS_CONF));long v[64],lo=0,hi=0;
+ for(const char*f:{"/sys/devices/system/cpu/cpu%d/cpu_capacity","/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq"}){lo=hi=v[0]=num(f,0);for(int i=1;i<n;i++){v[i]=num(f,i);lo=std::min(lo,v[i]);hi=std::max(hi,v[i]);}if(lo>0)break;}
+ cpu_set_t c;CPU_ZERO(&c);for(int i=0;i<n;i++)if(!fast||lo<=0||lo==hi||v[i]>lo)CPU_SET(i,&c);return sched_setaffinity(0,sizeof c,&c)?errno:0;}
 static int wideTest(double sec){
  std::string b=allowed();int e=widen();
  fprintf(out,"{\"r\":\"wide\",\"before\":\"%s\",\"after\":\"%s\",\"errno\":%d,\"top\":\"%s\",\"fg\":\"%s\",\"bg\":\"%s\"}\n",b.c_str(),allowed().c_str(),e,esc(line("/dev/cpuset/top-app/cpus")).c_str(),esc(line("/dev/cpuset/foreground/cpus")).c_str(),esc(line("/dev/cpuset/background/cpus")).c_str());fflush(out);
@@ -194,7 +199,7 @@ int run(int ac,char**av){std::string m=ac>1?av[1]:"";double a=ac>2?atof(av[2]):1
  if(m=="cpu"){int t=ac>3?atoi(av[3]):1;return benchCpu(t>0?t:(int)std::thread::hardware_concurrency(),a);}
  if(m=="mem")return memTest(); if(m=="io"&&ac>2)return ioTest(av[2]); if(m=="info")return infoTest(); if(m=="wide")return wideTest(a);
  // 使えるコアを広げてから、渡されたコマンドに置き換わる
- if(m=="exec"&&ac>2){widen();execv(av[2],av+2);perror("exec");return 127;}
+ if(m=="exec"&&ac>3){widen(!strcmp(av[2],"fast"));execv(av[3],av+3);perror("exec");return 127;}
  if(m=="mix"){int r=0;std::thread g([&]{r=gpuMain(a,false);});benchCpu((int)std::thread::hardware_concurrency(),a);g.join();return r;}
  if(m=="gpu")return gpuMain(a,ac>3);
  if(m=="dump"){Kern*k=new Kern;std::vector<uint8_t> o(NB);for(int i=0;i<3;i++){int64_t x,z;orgOf(i,x,z);double t=now();k->run(x,z,o.data());fprintf(stderr,"cpu region %d %.2f ms/chunk\n",i,(now()-t)*1000/64);std::string f=std::string(av[2])+std::to_string(i)+".bin";FILE*h=fopen(f.c_str(),"wb");fwrite(o.data(),1,NB,h);fclose(h);}return 0;}

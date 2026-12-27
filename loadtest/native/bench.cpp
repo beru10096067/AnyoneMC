@@ -14,6 +14,7 @@
 #include <sys/resource.h>
 #include <unistd.h>
 #include <sched.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #define VK_NO_PROTOTYPES
@@ -176,6 +177,13 @@ static int ioTest(const char*path){
  // ワールド保存に近い、小さな書き込みごとの確定
  t=now();int k=0;while(now()-t<3){s=s*6364136223846793005ull+1;if(pwrite(f,b.data(),4096,(off_t)((s>>33)%(n*256))*4096)<0)break;fdatasync(f);k++;}double sy=k/(now()-t);
  close(f);unlink(path);fprintf(out,"{\"r\":\"io\",\"write\":%.0f,\"read\":%.0f,\"sync\":%.0f}\n",w,r,sy);fflush(out);return 0;}
+static std::string allowed(){cpu_set_t c;CPU_ZERO(&c);sched_getaffinity(0,sizeof c,&c);std::string a;for(int i=0;i<64;i++)if(CPU_ISSET(i,&c))a+=std::to_string(i)+" ";return a;}
+static std::string line(const char*p){char l[200]="";if(FILE*h=fopen(p,"r")){if(!fgets(l,200,h))l[0]=0;fclose(h);}l[strcspn(l,"\n")]=0;return l;}
+// 使えるコアの指定を全コアに広げてから測る。OSが許した分だけ広がる
+static int wideTest(double sec){
+ std::string b=allowed();cpu_set_t c;CPU_ZERO(&c);for(int i=0;i<sysconf(_SC_NPROCESSORS_CONF)&&i<64;i++)CPU_SET(i,&c);int e=sched_setaffinity(0,sizeof c,&c)?errno:0;
+ fprintf(out,"{\"r\":\"wide\",\"before\":\"%s\",\"after\":\"%s\",\"errno\":%d,\"top\":\"%s\",\"fg\":\"%s\",\"bg\":\"%s\"}\n",b.c_str(),allowed().c_str(),e,esc(line("/dev/cpuset/top-app/cpus")).c_str(),esc(line("/dev/cpuset/foreground/cpus")).c_str(),esc(line("/dev/cpuset/background/cpus")).c_str());fflush(out);
+ return benchCpu((int)sysconf(_SC_NPROCESSORS_CONF),sec);}
 static int infoTest(){
  cpu_set_t c;CPU_ZERO(&c);sched_getaffinity(0,sizeof c,&c);std::string a,f;int n=sysconf(_SC_NPROCESSORS_CONF);
  for(int i=0;i<n&&i<64;i++){if(CPU_ISSET(i,&c))a+=std::to_string(i)+" ";char p[96];snprintf(p,96,"/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq",i);if(FILE*h=fopen(p,"r")){long v=0;if(fscanf(h,"%ld",&v)==1)f+=std::to_string(v/1000)+" ";fclose(h);}}
@@ -183,7 +191,7 @@ static int infoTest(){
  fprintf(out,"{\"r\":\"info\",\"cores\":%d,\"allowed\":\"%s\",\"mhz\":\"%s\",\"cgroup\":\"%s\",\"hz\":%ld}\n",n,a.c_str(),f.c_str(),esc(g).c_str(),sysconf(_SC_CLK_TCK));fflush(out);return 0;}
 int run(int ac,char**av){std::string m=ac>1?av[1]:"";double a=ac>2?atof(av[2]):10;
  if(m=="cpu"){int t=ac>3?atoi(av[3]):1;return benchCpu(t>0?t:(int)std::thread::hardware_concurrency(),a);}
- if(m=="mem")return memTest(); if(m=="io"&&ac>2)return ioTest(av[2]); if(m=="info")return infoTest();
+ if(m=="mem")return memTest(); if(m=="io"&&ac>2)return ioTest(av[2]); if(m=="info")return infoTest(); if(m=="wide")return wideTest(a);
  if(m=="mix"){int r=0;std::thread g([&]{r=gpuMain(a,false);});benchCpu((int)std::thread::hardware_concurrency(),a);g.join();return r;}
  if(m=="gpu")return gpuMain(a,ac>3);
  if(m=="dump"){Kern*k=new Kern;std::vector<uint8_t> o(NB);for(int i=0;i<3;i++){int64_t x,z;orgOf(i,x,z);double t=now();k->run(x,z,o.data());fprintf(stderr,"cpu region %d %.2f ms/chunk\n",i,(now()-t)*1000/64);std::string f=std::string(av[2])+std::to_string(i)+".bin";FILE*h=fopen(f.c_str(),"wb");fwrite(o.data(),1,NB,h);fclose(h);}return 0;}

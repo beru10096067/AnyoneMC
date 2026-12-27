@@ -15,7 +15,7 @@ final class ServerTest {
     static final class Result {
         double startSec, idleCpu, genCps, genCpuMs, mobTickMs, mobTps;
         int genChunks;
-        String error;
+        String error, cores = "";
     }
 
     private final File dir;
@@ -48,6 +48,7 @@ final class ServerTest {
             r.startSec = sec(t0);
             pid = findPid();
             if (pid == null) throw new IOException("サーバーのプロセスが見つかりません");
+            for (String l : text(new File("/proc/" + pid + "/status")).split("\n")) if (l.startsWith("Cpus_allowed_list:")) r.cores = l.substring(18).trim();
             Thread.sleep(5000);
 
             progress.accept("待機中のCPU");

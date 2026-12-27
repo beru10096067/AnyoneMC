@@ -17,6 +17,7 @@ object PhoneAgent {
 
     private const val LIB = "agent/libphone-agent.so"
     private const val MEMO = "agent/phone-memo.jar"
+    private const val LAUNCHER = "agent/core-launcher"
 
     /** 启动参数 → 本次运行期间在各 JRE 大版本上试过的结果 */
     private val usable = ConcurrentHashMap<Pair<Int, String>, Boolean>()
@@ -31,6 +32,17 @@ object PhoneAgent {
             usable.getOrPut(major to arg) { loads(Paths.jreHome(ctx, major), arg, instanceDir) }
         }
     }.getOrNull()
+
+    /**
+     * java の前に付けるコマンド。端末が外している速いコアを足してから java に置き換わる。
+     * Java の版もサーバーの種類も問わない。この端末で動かなければ空で、今までどおり起動する
+     */
+    fun launcher(ctx: Context, major: Int, instanceDir: File): List<String> = runCatching {
+        val file = install(ctx, LAUNCHER)
+        check(file.setExecutable(true, true))
+        val prefix = listOf(file.absolutePath)
+        prefix.takeIf { usable.getOrPut(major to file.path) { runs(prefix, Paths.jreHome(ctx, major), instanceDir) } }
+    }.getOrNull().orEmpty()
 
     /** 改写器按 Forge 1.20.1 的方法名编写；即使版本不符，它也会因内容对不上而自行停用 */
     internal fun usesMemo(cfg: InstanceConfig): Boolean = cfg.type == ServerType.FORGE && cfg.mcVersion == "1.20.1"
@@ -49,8 +61,11 @@ object PhoneAgent {
     }
 
     /** 代理一旦加载失败，JVM 会直接退出，所以先用 java -version 试一次 */
-    internal fun loads(jreHome: File, agent: String, instanceDir: File): Boolean {
-        val args = listOf(File(jreHome, "bin/java").path, "-Xmx64M", agent, "-version")
+    internal fun loads(jreHome: File, agent: String, instanceDir: File): Boolean =
+        runs(emptyList(), jreHome, instanceDir, agent)
+
+    internal fun runs(prefix: List<String>, jreHome: File, instanceDir: File, vararg jvmArgs: String): Boolean {
+        val args = prefix + File(jreHome, "bin/java").path + "-Xmx64M" + jvmArgs + "-version"
         val p = LaunchArgs.process(args, jreHome, instanceDir).start()
         return try {
             p.waitFor(20, TimeUnit.SECONDS) && p.exitValue() == 0

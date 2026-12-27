@@ -17,6 +17,12 @@ class ServerRulesTest {
 
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun `java の前に付けるコマンドは、動くと確かめてから使う`() {
+        val jre = File(System.getProperty("java.home")!!)
+        assertTrue(PhoneAgent.runs(listOf("/usr/bin/env"), jre, tmp.root))
+        assertFalse(PhoneAgent.runs(listOf("/bin/false"), jre, tmp.root))
+    }
+
     @Test
     fun `同じ計算の省略は Forge 1_20_1 だけに付ける`() {
         assertTrue(PhoneAgent.usesMemo(InstanceConfig("a", "forge", "1.20.1")))

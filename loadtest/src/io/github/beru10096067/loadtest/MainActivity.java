@@ -25,7 +25,7 @@ public class MainActivity extends Activity {
     static final double SHARE = 0.52, JAVA_RATIO = 2.5;
     static final String API = "https://api.github.com/repos/beru10096067/AnyoneMC/releases/tags/loadtest";
     static final int INK = 0xFF1B211A, SUB = 0xFF5C665A, GREEN = 0xFF2E7D32, GREY = 0xFFB4BCB0, BG = 0xFFF4F6F2, RED = 0xFFB3261E;
-    static final String[] STEPS = {"準備（初回はサーバーを取得、約50MB）", "GPUの確認", "CPU 1コア", "CPU全コア", "GPU", "CPUとGPUを同時に使う", "メモリ", "保存", "本物のサーバー（1.20.1）"};
+    static final String[] STEPS = {"準備（初回はサーバーを取得、約50MB）", "GPUの確認", "CPU 1コア", "CPU全コア", "CPU全コア（使えるコアを広げる）", "GPU", "CPUとGPUを同時に使う", "メモリ", "保存", "本物のサーバー（1.20.1）"};
 
     final Handler ui = new Handler(Looper.getMainLooper());
     LinearLayout steps, result, top;
@@ -132,17 +132,17 @@ public class MainActivity extends Activity {
         try { prepare(); step(0, "✓", ""); } catch (Exception e) { prep = String.valueOf(e.getMessage()); note("prepare " + e); step(0, "×", "取得できませんでした。通信を確認してください"); }
         bench(0, "info", "info", "info"); if (prep == null) step(0, "✓", ""); else step(0, "×", "サーバーの準備に失敗しました（通信と空き容量を確認）");
         boolean gpu = bench(1, "chk", "cmp", "gpu", "0", "cmp");
-        bench(2, "one", "cpu", "cpu", "10", "1"); bench(3, "all", "cpu", "cpu", "30", "0");
-        if (gpu) { bench(4, "gpu", "gpu", "gpu", "30"); bench(5, "mix", "gpu", "mix", "20"); } else { step(4, "×", "GPUを使えないため省略"); step(5, "×", "省略"); }
-        bench(6, "mem", "mem", "mem"); bench(7, "io", "io", "io", new File(getFilesDir(), "io.bin").getPath());
+        bench(2, "one", "cpu", "cpu", "10", "1"); bench(3, "all", "cpu", "cpu", "30", "0"); bench(4, "wide", "cpu", "wide", "15");
+        if (gpu) { bench(5, "gpu", "gpu", "gpu", "30"); bench(6, "mix", "gpu", "mix", "20"); } else { step(5, "×", "GPUを使えないため省略"); step(6, "×", "省略"); }
+        bench(7, "mem", "mem", "mem"); bench(8, "io", "io", "io", new File(getFilesDir(), "io.bin").getPath());
         ServerTest.Result sr = null;
-        if (prep != null || dead) step(8, "×", "省略");
+        if (prep != null || dead) step(9, "×", "省略");
         else {
-            step(8, "▶", "起動中"); double a = temp();
+            step(9, "▶", "起動中"); double a = temp();
             try { server = serverTest(); sr = server.run(40, 20); if (sr.error != null) note("server error " + sr.error + "\n" + server.tail()); }
             catch (Exception e) { note("server " + e); sr = new ServerTest.Result(); sr.error = String.valueOf(e.getMessage()); }
-            note(f("server start %.1fs idle %.1f%% gen %.2f cps %.1f cpu_ms (%d) mob %.2f ms %.2f tps temp %.1f->%.1f thermal %d", sr.startSec, sr.idleCpu, sr.genCps, sr.genCpuMs, sr.genChunks, sr.mobTickMs, sr.mobTps, a, temp(), thermal()));
-            step(8, sr.error == null ? "✓" : "×", sr.error == null ? "" : sr.error);
+            note(f("server cores %s start %.1fs idle %.1f%% gen %.2f cps %.1f cpu_ms (%d) mob %.2f ms %.2f tps temp %.1f->%.1f thermal %d", sr.cores, sr.startSec, sr.idleCpu, sr.genCps, sr.genCpuMs, sr.genChunks, sr.mobTickMs, sr.mobTps, a, temp(), thermal()));
+            step(9, sr.error == null ? "✓" : "×", sr.error == null ? "" : sr.error);
         }
         ServerTest.Result r = sr; double t1 = temp(); if (!dead) ui.post(() -> show(r, t0, t1));
     }
@@ -178,13 +178,29 @@ public class MainActivity extends Activity {
     static String str(byte[] h, int o, int n) { int e = o; while (e < o + n && h[e] != 0) e++; return new String(h, o, e - o, java.nio.charset.StandardCharsets.UTF_8); }
 
     long ramMb() { ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo(); ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(m); return m.totalMem >> 20; }
-    /** 本体アプリの既定と同じ起動の仕方 */
-    ServerTest serverTest() {
-        String h = home().getPath(), d = srv().getPath(); long mx = Math.min(2048, Math.max(1024, ramMb() / 4));
-        ProcessBuilder pb = new ProcessBuilder(h + "/bin/java", "-Xms512M", "-Xmx" + mx + "M", "-Dfile.encoding=UTF-8", "-Djava.awt.headless=true", "-Djava.io.tmpdir=" + d + "/tmp", "-Duser.home=" + d, "-XX:+PerfDisableSharedMem", "-XX:ErrorFile=" + d + "/hs_err.log", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=200", "-XX:+DisableExplicitGC", "-agentpath:" + getApplicationInfo().nativeLibraryDir + "/libphone-agent.so", "-jar", d + "/server.jar", "nogui");
+    static ProcessBuilder env(ProcessBuilder pb, String h, String d) {
         Map<String, String> e = pb.environment(); e.put("JAVA_HOME", h); e.put("LD_LIBRARY_PATH", h + "/lib:" + h + "/lib/jli:" + h + "/lib/server"); e.put("HOME", d); e.put("TMPDIR", d + "/tmp");
+        return pb.directory(new File(d)).redirectErrorStream(true);
+    }
+    /** 部品を読み込めないとJavaごと終わるので、先に試す。だめなら部品なしで測る */
+    boolean loads(ProcessBuilder pb) {
+        try {
+            Process p = pb.start(); ByteArrayOutputStream o = new ByteArrayOutputStream(); copy(p.getInputStream(), o, null);
+            boolean ok = p.waitFor(20, TimeUnit.SECONDS) && p.exitValue() == 0; note("agent " + (ok ? "ok" : "failed\n" + o)); return ok;
+        } catch (Exception e) { note("agent " + e); return false; }
+    }
+    /** 本体アプリの既定と同じ起動の仕方 */
+    ServerTest serverTest() throws Exception {
+        String h = home().getPath(), d = srv().getPath(); long mx = Math.min(2048, Math.max(1024, ramMb() / 4));
+        // 導入先のパスには「=」が入り、-agentpath ではそこから後ろがオプションと読まれるので、「=」の無い場所に置く
+        File lib = new File(getFilesDir(), "libphone-agent.so");
+        try (InputStream i = new FileInputStream(getApplicationInfo().nativeLibraryDir + "/libphone-agent.so"); OutputStream o = new FileOutputStream(lib)) { copy(i, o, null); }
+        List<String> cmd = new ArrayList<>(Arrays.asList(h + "/bin/java", "-Xms512M", "-Xmx" + mx + "M", "-Dfile.encoding=UTF-8", "-Djava.awt.headless=true", "-Djava.io.tmpdir=" + d + "/tmp", "-Duser.home=" + d, "-XX:+PerfDisableSharedMem", "-XX:ErrorFile=" + d + "/hs_err.log", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=200", "-XX:+DisableExplicitGC"));
+        if (loads(env(new ProcessBuilder(h + "/bin/java", "-Xmx64M", "-agentpath:" + lib, "-version"), h, d))) cmd.add("-agentpath:" + lib);
+        cmd.addAll(Arrays.asList("-jar", d + "/server.jar", "nogui"));
+        ProcessBuilder pb = env(new ProcessBuilder(cmd), h, d);
         JSONObject i = data.get("info.info"); long hz = i == null ? 100 : i.optLong("hz", 100);
-        return new ServerTest(srv(), pb, hz, s -> step(8, "▶", s));
+        return new ServerTest(srv(), pb, hz, s -> step(9, "▶", s));
     }
 
     void bar(LinearLayout c, String label, double v, double max, String val, int color) {
@@ -219,6 +235,7 @@ public class MainActivity extends Activity {
             bar(c, "CPU 1コア", one, mx, f("%.0f", one), GREY); bar(c, "CPU全コア", all, mx, f("%.0f", all), GREY); if (g > 0) bar(c, "GPU", g, mx, f("%.0f", g), GREEN);
             row(c, sum, "CPU 1コア / 全コア / GPU", f("%.0f / %.0f / %.0f", one, all, g));
             row(c, sum, "全コアで使えたCPU", f("%.1f / %dコア分", num("all.cpu", "cpu") / Math.max(1, num("all.cpu", "wall")), cores));
+            if (data.containsKey("wide.wide")) { String a = data.get("wide.wide").optString("before").trim(), b2 = data.get("wide.wide").optString("after").trim(); row(c, sum, "使えるコアの番号", a.equals(b2) ? a : a + " → " + b2); row(c, sum, "コアを広げたとき", f("毎秒 %.0f（%.1fコア分）", num("wide.cpu", "cps"), num("wide.cpu", "cpu") / Math.max(1, num("wide.cpu", "wall")))); }
             if (ma > 0 && mg > 0) row(c, sum, "同時に使ったとき", f("CPU %+.0f%% / GPU %+.0f%%", (ma / num("all.cpu", "cps") - 1) * 100, (mg / num("gpu.gpu", "cps") - 1) * 100));
             if (data.containsKey("chk.cmp")) row(c, sum, "GPUの地形のずれ", f("%.0f / %,.0f", num("chk.cmp", "diff"), num("chk.cmp", "blocks")));
             c = card(result, "生成を速くする方法の見込み（推定）"); double red = SHARE * (1 - num("gpu.gpu", "cpu_ms") / (num("one.cpu", "cpu_ms") * JAVA_RATIO)), sp = g > 0 ? Math.min(1 / (1 - red), g / (SHARE * all / JAVA_RATIO)) : 0, rw = 1 / (1 - SHARE * (1 - 1 / JAVA_RATIO)), m = Math.max(1, Math.max(sp, rw));

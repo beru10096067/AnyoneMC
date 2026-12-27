@@ -1,0 +1,118 @@
+name: 負荷テストアプリを公開
+
+# 「Run workflow」を押すと、main の loadtest/ から作ったAPKを Releases の loadtest に置く（前の版は置き換える）。
+# プルリクエストでは、作れるかどうかだけを確かめる。
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [loadtest/**, .github/workflows/loadtest.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loadtest-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      number: ${{ steps.apk.outputs.number }}
+      sha: ${{ steps.apk.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: 署名鍵を準備
+        env:
+          KEYSTORE_B64: ${{ github.event_name == 'workflow_dispatch' && secrets.KEYSTORE_B64 || '' }}
+          KEYSTORE_PASSWORD: ${{ github.event_name == 'workflow_dispatch' && secrets.KEYSTORE_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] || { echo "::error::Secrets の KEYSTORE_B64 と KEYSTORE_PASSWORD を登録してください"; exit 1; }
+            base64 -di <<<"$KEYSTORE_B64" > "$RUNNER_TEMP/ks.jks"
+            printf %s "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/ks.txt"
+          else
+            printf %s testtest > "$RUNNER_TEMP/ks.txt"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/ks.jks" -storepass testtest -alias k -keyalg RSA -keysize 2048 -dname CN=test
+          fi
+
+      - name: APK の作成
+        id: apk
+        env:
+          # 本体と同じ鍵（証明書の SHA-256。秘密ではない）
+          CERT_SHA256: f24fbddd9377a5a6a165d7c2a6717616c9e8aa800d9cfa354cf8756be3f3b408
+        run: |
+          set -euo pipefail
+          n=$(sed -n 's/.*versionCode="\([0-9]*\)".*/\1/p' loadtest/AndroidManifest.xml)
+          [ -n "$n" ]
+          mkdir -p out
+          NDK="$ANDROID_NDK_LATEST_HOME" KS="$RUNNER_TEMP/ks.jks" KSP="$RUNNER_TEMP/ks.txt" \
+            loadtest/build.sh "out/AnyoneMC-LoadTest-$n.apk" | tee /tmp/log
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            grep -q "SHA-256 digest: $CERT_SHA256" /tmp/log || { echo "::error::署名鍵が違います"; exit 1; }
+          fi
+          echo "number=$n" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: loadtest-apk
+          path: out/*.apk
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NUMBER: ${{ needs.build.outputs.number }}
+      SHA: ${{ needs.build.outputs.sha }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: loadtest-apk
+          path: out
+      - name: Releases に置く
+        run: |
+          set -euo pipefail
+          apk="AnyoneMC-LoadTest-$NUMBER.apk"
+          title="🔧負荷テストアプリ 版$NUMBER"
+          cat > notes.md <<EOF
+          AnyoneMC 本体ではなく、**サーバーの負荷を測るテスト用アプリ**です。本体とは別に入ります。
+
+          1. 下の \`$apk\` を入れて開く
+          2. 「すべてテストする」を押す（約6分、初回は公式サーバー約50MBを取得）
+          3. 「結果をコピー」で結果を取り出す
+
+          Android 8.0以上、arm64-v8a。新しい版は同じ場所に置き、アプリの中で知らせます。
+          公式サーバーを動かすため、開始すると [Minecraft EULA](https://www.minecraft.net/ja-jp/eula) に同意したことになります。
+          ソース: https://github.com/$GH_REPO/tree/$SHA/loadtest
+
+          NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+          EOF
+          if old=$(gh release view loadtest --json assets --jq '.assets[].name' 2>err); then
+            gh release upload loadtest "out/$apk" --clobber
+            gh release edit loadtest --title "$title" --notes-file notes.md
+            while read -r a; do [ -z "$a" ] || [ "$a" = "$apk" ] || gh release delete-asset loadtest "$a" --yes; done <<<"$old"
+          elif grep -qi 'not found' err; then
+            gh release create loadtest "out/$apk" --target "$SHA" --title "$title" --notes-file notes.md --prerelease --latest=false
+          else
+            cat err; exit 1
+          fi
+          echo "https://github.com/$GH_REPO/releases/tag/loadtest" >> "$GITHUB_STEP_SUMMARY"

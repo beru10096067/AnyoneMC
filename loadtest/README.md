@@ -14,8 +14,9 @@ APK: https://github.com/beru10096067/AnyoneMC/releases/tag/loadtest （新しい
 
 1. `native/bench.cpp` か `ServerTest.java` に足し、`MainActivity.java` の `STEPS` と `work()` に並べる
 2. `AndroidManifest.xml` の `versionCode` と `versionName` を1つ上げる
-3. `ANDROID_HOME=… NDK=… KS=… KSP=… loadtest/build.sh AnyoneMC-LoadTest-<番号>.apk`
-4. リリース `loadtest` のAPKを置き換える（番号は `versionCode` と同じにする。タグは変えない）
+3. main に入れて、Actions の「[負荷テストアプリを公開](https://github.com/beru10096067/AnyoneMC/actions/workflows/loadtest.yml)」で Run workflow を押す
+
+手元で作るときは `ANDROID_HOME=… NDK=… KS=… KSP=… loadtest/build.sh 出力.apk` です。
 
 署名鍵、Mojangのファイル、そこから作るコード（`loadtest/build/`）はコミットしません。
 計算が公式と同じかは、`verify/VanillaDump.java` と `verify/cmp.py` で突き合わせます。

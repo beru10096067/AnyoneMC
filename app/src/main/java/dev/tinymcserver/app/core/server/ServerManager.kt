@@ -406,7 +406,7 @@ class RuntimeController(
 
             val args = LaunchArgs.build(jreHome, instance.config, dir, jar, PhoneAgent.prepare(appCtx, instance.config, major, dir))
             appendLine(t("[App] 启动参数: ") + args.drop(1).joinToString(" "))
-            val pb = LaunchArgs.process(args, jreHome, dir)
+            val pb = LaunchArgs.process(PhoneAgent.launcher(appCtx, major, dir) + args, jreHome, dir)
             val r = synchronized(lifecycle) {
                 if (userStop) {
                     _state.update { it.copy(state = InstanceState.STOPPED) }

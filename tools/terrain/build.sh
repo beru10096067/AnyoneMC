@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 地形の計算を速くする部品（libterrain.so、terrain-probe、terrain.jar）を作る。
 # Mojang の設定から作るコードを含むので、できたものはコミットせず、APKを作るたびに組み立てる。
-#   NDK … r27 以降   JAVA_HOME … JDK 17 以降（省略時は javac のある所）
+#   NDK … r27 以降   JAVA_HOME … JDK 21 以降（省略時は javac のある所）
 # 使い方: tools/terrain/build.sh 出力フォルダ [作業フォルダ]
 set -euo pipefail
 mkdir -p "$1"; OUT=$(realpath "$1"); cd "$(dirname "$0")"; W=$(realpath -m "${2:-build}"); mkdir -p "$W/gen"
@@ -10,16 +10,11 @@ JH=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
 MAVEN=${MAVEN:-https://repo.maven.apache.org/maven2}
 get() { [ -f "$W/$1" ] && echo "$3  $W/$1" | sha1sum -c --quiet 2>/dev/null || { curl -fsSL --retry 5 --retry-all-errors "$2" -o "$W/$1"; echo "$3  $W/$1" | sha1sum -c --quiet; }; }
 get server.jar https://piston-data.mojang.com/v1/objects/84194a2f286ef7c14ed7ce0090dba59902951553/server.jar 84194a2f286ef7c14ed7ce0090dba59902951553
-get mojang.txt https://piston-data.mojang.com/v1/objects/0b4dba049482496c507b2387a73a913230ebbd76/server.txt 0b4dba049482496c507b2387a73a913230ebbd76
-get intermediary.jar https://maven.fabricmc.net/net/fabricmc/intermediary/1.20.1/intermediary-1.20.1-v2.jar 20ba9399cb5a23aa06ea901eff0a84e648d866db
-get mcp.zip https://maven.minecraftforge.net/de/oceanlabs/mcp/mcp_config/1.20.1-20230612.114412/mcp_config-1.20.1-20230612.114412.zip c7d29380ddb38becad7c0819b5b325e43bca23f0
-get asm.jar "$MAVEN/org/ow2/asm/asm/9.6/asm-9.6.jar" aa205cf0a06dbd8e04ece91c0b37c3f5d567546a
-get asm-tree.jar "$MAVEN/org/ow2/asm/asm-tree/9.6/asm-tree-9.6.jar" c0cdda9d211e965d2a4448aa3fd86110f2f8c2de
-get asm-commons.jar "$MAVEN/org/ow2/asm/asm-commons/9.6/asm-commons-9.6.jar" f1a9e5508eff490744144565c47326c8648be309
-rm -rf "$W/srv" "$W/data" "$W/hook" "$W/tool" "$W/jar"; mkdir -p "$W/srv" "$W/hook" "$W/tool" "$W/jar"
-unzip -qo "$W/server.jar" 'META-INF/libraries/*' 'META-INF/versions/*' -d "$W/srv"
-S=$W/srv/META-INF/versions/1.20.1/server-1.20.1.jar; zip -qd "$S" 'META-INF/*.SF' 'META-INF/*.RSA'
-unzip -qo "$S" 'data/minecraft/worldgen/*' -d "$W"
+get asm.jar "$MAVEN/org/ow2/asm/asm/9.11.1/asm-9.11.1.jar" edb29aa0c2da2918ce338fb7b218c21ea138dde2
+get asm-tree.jar "$MAVEN/org/ow2/asm/asm-tree/9.11.1/asm-tree-9.11.1.jar" ad2b01f445d65aa84cb65900d1c848d121843986
+get asm-commons.jar "$MAVEN/org/ow2/asm/asm-commons/9.11.1/asm-commons-9.11.1.jar" 3707c04c3f7197c3d1d8dbc728b791a58809a59e
+rm -rf "$W/data" "$W/tool" "$W/jar"; mkdir -p "$W/tool" "$W/jar"
+unzip -qp "$W/server.jar" META-INF/versions/1.20.1/server-1.20.1.jar > "$W/inner.jar"; unzip -qo "$W/inner.jar" 'data/minecraft/worldgen/*' -d "$W"
 
 # 計算のコードと表
 python3 native/gen.py "$W/data/minecraft/worldgen" "$W/gen"
@@ -35,13 +30,12 @@ FLAGS=(-O3 -ffp-contract=off -std=c++17 -static-libstdc++ -Wl,-z,max-page-size=1
 "$CC" "${FLAGS[@]}" -shared -fPIC -fvisibility=hidden -I"$JH/include" -I"$JH/include/linux" native/agent.cpp -ldl -o "$OUT/libterrain.so"
 "$CC" "${FLAGS[@]}" -pie -fPIE native/probe.cpp -ldl -o "$OUT/terrain-probe"
 
-# サーバーに足すクラス。難読化名で書いたものを、Fabric と Forge の名前にも置き換える
-unzip -qo "$W/intermediary.jar" mappings/mappings.tiny -d "$W"; unzip -qo "$W/mcp.zip" config/joined.tsrg -d "$W"
+# サーバーに足すクラス。versions.txt の版ごとにコンパイルし、公式・Fabric・Forge の名前に置き換える
 A=$W/asm.jar:$W/asm-tree.jar:$W/asm-commons.jar
-javac -nowarn --release 17 -proc:none -cp "$(find "$W/srv" -name '*.jar' | tr '\n' ':')" -d "$W/hook" hook/AnyoneTerrain.java
-javac -nowarn --release 17 -cp "$A" -d "$W/tool" remap/Remap.java
+python3 pack/fetch.py versions.txt "$W/versions"
 javac -nowarn --release 17 -cp "$A" -d "$W/jar" patcher/terrain/Patcher.java
-java -cp "$W/tool:$A" Remap "$S" "$W/mojang.txt" "$W/mappings/mappings.tiny" "$W/config/joined.tsrg" "$W/hook" "$W/jar"
+javac -nowarn -cp "$A" -d "$W/tool" pack/Pack.java
+java -Xmx6g -Dstdout.encoding=UTF-8 -Dfile.encoding=UTF-8 -cp "$W/tool:$A" Pack versions.txt hook/AnyoneTerrain.java "$W/versions" "$W/jar"
 cp LICENSE-ASM.txt "$W/jar/"
 rm -f "$OUT/terrain.jar"; (cd "$W/jar" && unzip -qo "$W/asm.jar" 'org/objectweb/asm/*' && zip -qr -X "$OUT/terrain.jar" .)
 ls -l "$OUT"/libterrain.so "$OUT"/terrain-probe "$OUT"/terrain.jar

@@ -206,9 +206,14 @@ final class AnyoneTerrain {
             Blender.addAroundOldChunksCarvingMaskFilter(region, proto);
             generator.applyCarvers(region, region.getSeed(), random, region.getBiomeManager(), structures, done@CARVEARG@);
             proto.@SETSTATUS@(ChunkStatus.CARVERS);
+            //@1.19 AHEAD.add(done);
             return done;
         }, Util.backgroundExecutor());
     }
+    // 1.19 系は、地形の段階が終わると段階を必ず「地形まで」に書き戻すので、済ませた地表と洞窟をもう一度作ってしまう。2回目を飛ばす
+    //@1.19 private static final java.util.Set<ChunkAccess> AHEAD = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    //@1.19 static boolean skipSurface(ChunkAccess chunk) { return AHEAD.contains(chunk); }
+    //@1.19 static boolean skipCarvers(ChunkAccess chunk, GenerationStep.Carving step) { return step == GenerationStep.Carving.AIR && AHEAD.remove(chunk); }
     private static final boolean CHAIN = !Boolean.getBoolean("anyone.terrain.nochain");
     private static Object region(StructureManager structures) {
         try { return fields(StructureManager.class, LevelAccessor.class).get(0).get(structures); } catch (Throwable e) { return null; }

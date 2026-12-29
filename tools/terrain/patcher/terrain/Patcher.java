@@ -51,6 +51,24 @@ public final class Patcher {
             @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
                 MethodVisitor m = super.visitMethod(access, name, desc, sig, ex);
                 if ((access & Opcodes.ACC_STATIC) != 0) return m;
+                // 1.19 系だけ: 済ませた地表と洞窟の2回目を、入口で飛ばす
+                boolean surface = t.length > 8 && (name + desc).equals(t[8]), carve = t.length > 8 && (name + desc).equals(t[10]);
+                if (surface || carve) {
+                    found[0] += 4;
+                    return new MethodVisitor(Opcodes.ASM9, m) {
+                        @Override public void visitCode() {
+                            super.visitCode();
+                            visitVarInsn(Opcodes.ALOAD, surface ? 4 : 7);
+                            if (carve) visitVarInsn(Opcodes.ALOAD, 8);
+                            visitMethodInsn(Opcodes.INVOKESTATIC, hook, surface ? "skipSurface" : "skipCarvers", surface ? t[9] : t[11], false);
+                            Label go = new Label();
+                            visitJumpInsn(Opcodes.IFEQ, go);
+                            visitInsn(Opcodes.RETURN);
+                            visitLabel(go);
+                            visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+                        }
+                    };
+                }
                 if ((name + desc).equals(fromNoise)) {
                     found[0] += 2;
                     return new MethodVisitor(Opcodes.ASM9, m) {
@@ -89,6 +107,6 @@ public final class Patcher {
                 };
             }
         }, 0);
-        return found[0] == 3 ? w.toByteArray() : null;
+        return found[0] == (t.length > 8 ? 11 : 3) ? w.toByteArray() : null;
     }
 }

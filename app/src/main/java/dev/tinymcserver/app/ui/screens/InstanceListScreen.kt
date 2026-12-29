@@ -77,7 +77,7 @@ fun InstanceListScreen(vm: AppViewModel, nav: NavController) {
                         Icon(Icons.Filled.Face, contentDescription = t("皮肤工坊"))
                     }
                     IconButton(onClick = { nav.navigate("friends") }) {
-                        Icon(Icons.Filled.Group, contentDescription = ja("友達を呼ぶ", "Invite friends"))
+                        Icon(Icons.Filled.Group, contentDescription = ja("友達を呼ぶ", "Invite friends", "邀请朋友"))
                     }
                     IconButton(onClick = { nav.navigate("settings") }) {
                         Icon(Icons.Filled.Settings, contentDescription = t("设置"))

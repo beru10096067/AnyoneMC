@@ -1,6 +1,7 @@
 package dev.tinymcserver.app.core.server
 
 import android.content.Context
+import android.os.Build
 import dev.tinymcserver.app.core.model.InstanceConfig
 import dev.tinymcserver.app.core.model.ServerType
 import dev.tinymcserver.app.core.storage.Paths
@@ -11,6 +12,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 启动服务端时附加的原生代理（源码在 tools/phone-agent）：在类加载时改掉服务端空转等待的间隔，
  * 使空闲时的 CPU 唤醒次数从每秒数千次降到约一千次；并在游玩中自动比较大小核的分配，选用本机最快的一种。
+ * 1.20.1 では tools/terrain も付け、地形を GPU か C++ で計算する。
  * Forge 1.20.1 还会附加 tools/phone-agent/memo：周围没有变化时沿用上次的计算结果。不改动任何服务端文件，也不需要模组。
  */
 object PhoneAgent {
@@ -19,11 +21,18 @@ object PhoneAgent {
     private const val MEMO = "agent/phone-memo.jar"
     private const val LAUNCHER = "agent/core-launcher"
 
+    private const val TERRAIN = "agent/libterrain.so"
+    private const val TERRAIN_JAR = "agent/terrain.jar"
+    private const val TERRAIN_PROBE = "agent/terrain-probe"
+
     /** 启动参数 → 本次运行期间在各 JRE 大版本上试过的结果 */
     private val usable = ConcurrentHashMap<Pair<Int, String>, Boolean>()
 
-    /** 返回要附加的 JVM 参数；这台设备或这个 JRE 上加载不了时返回 null，服务端照常启动 */
-    fun prepare(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): String? = runCatching {
+    /** 返回要附加的 JVM 参数；这台设备或这个 JRE 上加载不了的不会附加，服务端照常启动 */
+    fun prepare(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): List<String> =
+        listOfNotNull(phone(ctx, cfg, major, instanceDir), terrain(ctx, cfg, major, instanceDir))
+
+    private fun phone(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): String? = runCatching {
         // エージェントは JVMTI 11 以降が前提。Java 8 では何もしないので付けない
         if (major < 11) return null
         val lib = install(ctx, LIB)
@@ -32,6 +41,63 @@ object PhoneAgent {
             usable.getOrPut(major to arg) { loads(Paths.jreHome(ctx, major), arg, instanceDir) }
         }
     }.getOrNull()
+
+    /** 地形の計算を速くする部品。GPUが使えない端末では、同じ計算をCPUで行う */
+    private fun terrain(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): String? = runCatching {
+        if (!usesTerrain(cfg, major)) return null
+        val lib = install(ctx, TERRAIN)
+        val jar = install(ctx, TERRAIN_JAR)
+        val arg = terrainArg(lib, jar, gpuUsable(ctx))
+        arg.takeIf { usable.getOrPut(major to arg) { loads(Paths.jreHome(ctx, major), arg, instanceDir) } }
+    }.getOrNull()
+
+    /** 部品のクラスは Java 17 用。Paper 系は地形を作る仕組みが違うので付けない */
+    internal fun usesTerrain(cfg: InstanceConfig, major: Int): Boolean = major >= 17 && cfg.mcVersion == "1.20.1" &&
+        cfg.type in setOf(ServerType.VANILLA, ServerType.FABRIC, ServerType.FORGE, ServerType.NEOFORGE)
+
+    internal fun terrainArg(lib: File, jar: File, gpu: Boolean): String = LaunchArgs.agent(lib, jar) + if (gpu) "" else ",cpu"
+
+    /**
+     * この端末のGPUで地形を正しく速く計算できるか。別のプロセスで1回だけ試して覚えておき、
+     * OSかアプリが新しくなったら試し直す。
+     */
+    @Synchronized
+    private fun gpuUsable(ctx: Context): Boolean = runCatching {
+        val probe = install(ctx, TERRAIN_PROBE)
+        check(probe.setExecutable(true, true))
+        decideGpu(gpuFile(ctx), gpuKey(ctx)) {
+            val out = File(ctx.cacheDir, "terrain-probe.txt")
+            val p = ProcessBuilder(probe.absolutePath).redirectErrorStream(true).redirectOutput(out).start()
+            try {
+                if (p.waitFor(60, TimeUnit.SECONDS)) "${if (p.exitValue() == 0) "gpu" else "cpu"} ${out.readText().trim()}" else "cpu timeout"
+            } finally {
+                p.destroyForcibly()
+            }
+        }
+    }.getOrDefault(false)
+
+    /** 試している途中で端末ごと止まったときに繰り返さないよう、先に「使わない」と書いてから試す */
+    internal fun decideGpu(file: File, key: String, probe: () -> String): Boolean {
+        val known = runCatching { file.readLines() }.getOrDefault(emptyList())
+        val result = if (known.size == 2 && known[0] == key) known[1] else {
+            file.writeText("$key\ncpu unfinished")
+            probe().replace('\n', ' ').also { file.writeText("$key\n$it") }
+        }
+        return result.startsWith("gpu")
+    }
+
+    /** GPUを使っていたサーバーがネイティブ層で落ちたら、次からこの端末ではGPUを使わない。変えたときだけ true */
+    fun serverCrashed(ctx: Context, exitCode: Int): Boolean = runCatching {
+        if (exitCode !in NATIVE_CRASH || !gpuUsable(ctx)) return false
+        gpuFile(ctx).writeText("${gpuKey(ctx)}\ncpu crashed $exitCode")
+        true
+    }.getOrDefault(false)
+
+    /** SIGILL、SIGABRT、SIGBUS、SIGSEGV。メモリ不足や終了の操作（SIGKILL、SIGTERM）は含めない */
+    private val NATIVE_CRASH = setOf(132, 134, 135, 139)
+    private fun gpuFile(ctx: Context) = File(ctx.filesDir, "agent/terrain-gpu.txt")
+    private fun gpuKey(ctx: Context): String =
+        Build.FINGERPRINT + " " + ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
 
     /**
      * java の前に付けるコマンド。端末が外している速いコアを足してから java に置き換わる。

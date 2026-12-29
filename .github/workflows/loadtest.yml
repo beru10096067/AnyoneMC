@@ -5,7 +5,7 @@ name: 負荷テストアプリを公開
 on:
   workflow_dispatch:
   pull_request:
-    paths: [loadtest/**, .github/workflows/loadtest.yml]
+    paths: [loadtest/**, tools/terrain/**, .github/workflows/loadtest.yml]
 
 permissions:
   contents: read

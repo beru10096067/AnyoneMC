@@ -1,5 +1,7 @@
 package dev.tinymcserver.app.core.server
 
+import dev.tinymcserver.app.core.i18n.AppLanguage
+import dev.tinymcserver.app.core.i18n.I18n
 import dev.tinymcserver.app.core.model.InstanceConfig
 import dev.tinymcserver.app.core.model.InstanceState
 import dev.tinymcserver.app.core.model.ServerType
@@ -28,6 +30,42 @@ class ServerRulesTest {
         assertTrue(PhoneAgent.usesMemo(InstanceConfig("a", "forge", "1.20.1")))
         assertFalse(PhoneAgent.usesMemo(InstanceConfig("a", "forge", "1.21.1")))
         assertFalse(PhoneAgent.usesMemo(InstanceConfig("a", "vanilla", "1.20.1")))
+    }
+
+    @Test fun `地形の部品は 1_20_1 の対応サーバーだけに付ける`() {
+        for (type in listOf("vanilla", "fabric", "forge", "neoforge")) assertTrue(PhoneAgent.usesTerrain(InstanceConfig("a", type, "1.20.1"), 17))
+        for (type in listOf("paper", "purpur", "folia", "gale")) assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", type, "1.20.1"), 17))
+        assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", "vanilla", "1.20.4"), 17))
+        assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", "vanilla", "1.20.1"), 11))
+        assertEquals("-agentpath:/a/t.so=/a/t.jar,cpu", PhoneAgent.terrainArg(File("/a/t.so"), File("/a/t.jar"), false))
+    }
+
+    @Test fun `GPUは1回だけ試し、途中で止まった端末では使わない`() {
+        val f = File(tmp.root, "gpu.txt")
+        assertTrue(PhoneAgent.decideGpu(f, "os1") { "gpu 99/689ms Mali" })
+        assertTrue(PhoneAgent.decideGpu(f, "os1") { error("2回目は試さない") })
+        assertFalse(PhoneAgent.decideGpu(f, "os2") { "cpu slow" })
+        runCatching { PhoneAgent.decideGpu(f, "os3") { error("途中で止まった") } }
+        assertFalse(PhoneAgent.decideGpu(f, "os3") { "gpu" })
+    }
+
+    @Test fun `部品の行はアプリの言語で出る`() {
+        val before = I18n.current
+        try {
+            val on = "[12:00:00] [main/INFO] [STDOUT/]: [App] terrain: on,gpu,Mali-G925,1,20.0,"
+            I18n.current = AppLanguage.JA
+            assertEquals("[App] 地形の計算: 公式と一致したので、GPU (Mali-G925) で計算します", TuningLog.localize(on))
+            I18n.current = AppLanguage.EN
+            assertEquals("[App] Terrain: matches the original, now using GPU (Mali-G925)", TuningLog.localize(on))
+            assertEquals("[App] CPU core comparison  system default 5.0ms  fastest core 4.0ms  fast cores 4.5ms → fastest core",
+                TuningLog.localize("[App] phone-agent: コアの比較  OS任せ 5.0ms  最速コア 4.0ms  速いコア群 4.5ms → 最速コア"))
+            I18n.current = AppLanguage.ZH
+            assertEquals("[App] 服务器可用的 CPU 核心： 4 5 6 → 4 5 6 7", TuningLog.localize("[App] 使えるコアを追加: 4 5 6 → 4 5 6 7"))
+            assertEquals("[App] 核心构成：最快核心 1 个（性能 1024，其次 900）", TuningLog.localize("[App] phone-agent: コア構成 最速1個（性能 1024、次点 900）"))
+            assertEquals("[App] terrain: later,x", TuningLog.localize("[App] terrain: later,x"))
+        } finally {
+            I18n.current = before
+        }
     }
 
     @Test fun `exit state`() {
@@ -188,7 +226,7 @@ class ServerRulesTest {
         assertEquals(listOf("@${jar.absolutePath}", "nogui"), forge.takeLast(2))
         assertTrue("-jar" !in forge)
         val paper = LaunchArgs.build(File("/jre"), InstanceConfig("a", "paper", "1.20.1"), tmp.root, jar)
-        val agent = LaunchArgs.build(File("/jre"), InstanceConfig("a", "paper", "1.20.1"), tmp.root, jar, LaunchArgs.agent(File("/a/lib.so"), File("/a/memo.jar")))
+        val agent = LaunchArgs.build(File("/jre"), InstanceConfig("a", "paper", "1.20.1"), tmp.root, jar, listOf(LaunchArgs.agent(File("/a/lib.so"), File("/a/memo.jar"))))
         assertTrue(agent.indexOf("-agentpath:/a/lib.so=/a/memo.jar") in 1 until agent.indexOf("-jar"))
         assertEquals(listOf("-jar", jar.absolutePath, "nogui"), paper.takeLast(3))
     }

@@ -39,7 +39,7 @@ object I18n {
     val revision: Int get() = _rev.intValue
 
     var current: AppLanguage = AppLanguage.ZH
-        private set
+        internal set
 
     /** 在 Application/Activity 启动早期调用，保证首帧即为目标语言。 */
     fun init(context: Context) {

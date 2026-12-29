@@ -10,7 +10,7 @@ import java.util.regex.*;
 final class ServerTest {
     static final String JAR_URL = "https://piston-data.mojang.com/v1/objects/84194a2f286ef7c14ed7ce0090dba59902951553/server.jar";
     static final String JAR_SHA1 = "84194a2f286ef7c14ed7ce0090dba59902951553";
-    static final int MOBS = 300;
+    static final int MOBS = 300, AREA = 23 * 23;
 
     static final class Result {
         double startSec, idleCpu, genCps, genCpuMs, mobTickMs, mobTps;
@@ -60,10 +60,10 @@ final class ServerTest {
             }
 
             progress.accept("地形の生成（慣らし）");
-            for (int i = 0; i < 6; i++) tile(4000, i);
-            Map<String, Double> g0 = groups(); c0 = cpu(null); t0 = System.nanoTime(); int n = 0;
-            while (sec(t0) < genSec) {
-                tile(20000, n++); r.genChunks = n * 64;
+            area(0);
+            Map<String, Double> g0 = groups(); c0 = cpu(null); t0 = System.nanoTime();
+            for (int n = 1; n == 1 || sec(t0) < genSec; n++) {
+                area(n); r.genChunks = n * AREA;
                 progress.accept(String.format(Locale.US, "地形の生成 毎秒%.0fチャンク", r.genChunks / sec(t0)));
             }
             double w = sec(t0); r.genCps = r.genChunks / w; r.genCpuMs = (cpu(null) - c0) * 1000 / r.genChunks;
@@ -104,10 +104,28 @@ final class ServerTest {
     }
     void kill() { Process q = p; if (q != null) q.destroy(); }
 
-    /** 8×8チャンクを作る。返事の直後に続けて命令すると1tickが終わらなくなるので、少し待つ */
-    private void tile(int x0, int i) throws Exception {
-        int x = x0 + i % 8 * 128, z = i / 8 * 128; String a = x + " " + z + " " + (x + 127) + " " + (z + 127);
-        cmd("forceload add " + a, "arked"); cmd("forceload remove " + a, "arked"); Thread.sleep(50);
+    /**
+     * 23×23チャンクを一度に頼んで、全部できるまで待つ。
+     * forceload は1チャンクずつ完成を待つので、並列に作る速さを測れない。初期スポーンを移すと、
+     * プレイヤーが近づいたときと同じく、周りのチャンクがまとめて頼まれる。
+     */
+    private void area(int i) throws Exception {
+        int x = 20008 + i * 480, z = 8;
+        cmd("setworldspawn " + x + " 100 " + z, "Set the world spawn");
+        for (long t = System.nanoTime(); !ready(x, z); Thread.sleep(100)) if (sec(t) > 200) throw new IOException("時間切れ: 地形の生成");
+    }
+    /** 中心から9チャンクの所が動ける状態になるのは、11チャンク先まで完成したとき */
+    private boolean ready(int x, int z) throws Exception {
+        int[] d = {-9, 0, 9}; int from; synchronized (log) { from = log.size(); }
+        StringBuilder q = new StringBuilder(); for (int a : d) for (int b : d) q.append("execute if loaded ").append(x + a * 16).append(" 100 ").append(z + b * 16).append('\n');
+        synchronized (this) { in.write(q.toString()); in.flush(); }
+        for (long t = System.nanoTime(); sec(t) < 120; ) synchronized (log) {
+            int n = 0, ok = 0; for (int k = from; k < log.size(); k++) if (log.get(k).contains("Test passed")) { n++; ok++; } else if (log.get(k).contains("Test failed")) n++;
+            if (n >= 9) return ok == 9;
+            if (!p.isAlive()) throw new IOException("サーバーが終了しました (" + p.exitValue() + ")");
+            log.wait(200);
+        }
+        throw new IOException("時間切れ: 地形の確認");
     }
     private long ticks() throws Exception {
         Matcher m = Pattern.compile("The time is (\\d+)").matcher(cmd("time query gametime", "The time is")); m.find(); return Long.parseLong(m.group(1));

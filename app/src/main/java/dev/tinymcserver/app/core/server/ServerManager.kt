@@ -38,6 +38,7 @@ import java.io.OutputStreamWriter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import dev.tinymcserver.app.core.i18n.ja
 import dev.tinymcserver.app.core.i18n.t
 
 /** 全局启停入口：按实例 id 管理运行期控制器 */
@@ -116,6 +117,7 @@ class RuntimeController(
 
     /** 是否正处于「Android 环境固有告警」的折叠状态（glibc 版 JNA / oshi 降级） */
     private var noiseSuppressing = false
+    private var usesGpuTerrain = false
     private var noiseSuppressed = 0
 
     val dir: File get() = Paths.instanceDir(appCtx, instance.id)
@@ -406,6 +408,7 @@ class RuntimeController(
 
             val args = LaunchArgs.build(jreHome, instance.config, dir, jar, PhoneAgent.prepare(appCtx, instance.config, major, dir))
             appendLine(t("[App] 启动参数: ") + args.drop(1).joinToString(" "))
+            usesGpuTerrain = args.any { "libterrain.so=" in it && !it.endsWith(",cpu") }
             val pb = LaunchArgs.process(PhoneAgent.launcher(appCtx, major, dir) + args, jreHome, dir)
             val r = synchronized(lifecycle) {
                 if (userStop) {
@@ -498,6 +501,9 @@ class RuntimeController(
                 if (code != 0) "（${CrashDiagnostics.explain(code)}）" else ""
         )
         if (!userStop && code != 0) {
+            if (usesGpuTerrain && PhoneAgent.serverCrashed(appCtx, code)) {
+                appendLocal(ja("念のため、次からは地形の計算にGPUを使いません", "To be safe, terrain will not use the GPU from the next start", "为安全起见，下次启动起地形计算不再使用 GPU"))
+            }
             runCatching { diagnose(dir, r.startedAt) }
             appendLocal(
                 t("排查建议：① 在「参数」里把 JIT 预设往下换（先试「单编译线程」，仍崩溃再用「纯解释执行」）；") +
@@ -596,7 +602,7 @@ class RuntimeController(
             appendNoiseFile(line)
             return
         }
-        appendLine(line)
+        appendLine(TuningLog.localize(line))
         // 在线玩家完全由日志事件维护：joined 加入、left 移除，
         // 人数直接取列表长度，不再依赖 list 命令的输出。
         val joined = LogParser.join(line)

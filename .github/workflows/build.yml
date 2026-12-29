@@ -25,6 +25,9 @@ jobs:
           java-version: 21
           cache: gradle
 
+      - name: 地形の計算の部品を作る
+        run: NDK="$ANDROID_NDK_LATEST_HOME" tools/terrain/build.sh app/src/main/assets/agent "$RUNNER_TEMP/terrain"
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

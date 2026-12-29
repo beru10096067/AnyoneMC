@@ -17,9 +17,9 @@ import java.io.File
  */
 object LaunchArgs {
 
-    fun build(jreHome: File, cfg: InstanceConfig, instanceDir: File, jar: File, phoneAgent: String? = null): List<String> {
+    fun build(jreHome: File, cfg: InstanceConfig, instanceDir: File, jar: File, agents: List<String> = emptyList()): List<String> {
         val args = jvmArgs(jreHome, cfg, instanceDir).toMutableList()
-        if (phoneAgent != null) args += phoneAgent
+        args += agents
         if (cfg.type.usesInstaller) {
             // 控制台走普通 stdin / stdout：不让 jline 去探测 Android 上不存在的终端
             args += "-Dterminal.jline=false"

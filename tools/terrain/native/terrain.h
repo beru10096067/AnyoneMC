@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 #include <dlfcn.h>
@@ -48,9 +49,11 @@ static void makeTab(Tab&t,int64_t ox,int64_t oz){
   Rng r((uint64_t)q^AQ.lo,AQ.hi);int a=r.below(10),b=r.below(9),c=r.below(10);t.aqp[(l*AQN+n)*AQH+m]=a|b<<4|c<<8;}}
 #define real double
 #define FEPS 1.0000000116860974e-07
+// 8×8チャンク分の途中の値。複数のスレッドが同じものを分担して埋める
+struct Grid{Tab tab;double col[NCOL][4];int psl[NCOL],aqs[NAQ*2];std::vector<double> cor;explicit Grid(bool full=true):cor(full?NCOR*8:0){}};
 struct Kern{
- Tab tab;double col[NCOL+1][4];int psl[NCOL],aqs[NAQ*2];std::vector<double> cor;double NV[NUSE];bool bh;double bv;
- explicit Kern(bool full=true):cor(full?NCOR*8:0){}
+ std::shared_ptr<Grid> g;double edge[4];double NV[NUSE];bool bh=false;double bv=0;
+ explicit Kern(bool full=true):g(new Grid(full)){} explicit Kern(std::shared_ptr<Grid> s):g(std::move(s)){}
  static double floor(double x){return __builtin_floor(x);}
  static double abs(double x){return __builtin_fabs(x);} static int abs(int x){return x<0?-x:x;}
  static double min(double a,double b){return a<b?a:b;} static int min(int a,int b){return a<b?a:b;}
@@ -58,30 +61,33 @@ struct Kern{
  static double clamp(double x,double a,double b){return x<a?a:x>b?b:x;}
  static int PM(int p,int i){return PERM8[p][i&255];}
  void barrierReset(){bh=false;} double barrierNoise(int x,int y,int z){if(!bh){bv=noise(N_BARRIER,x,y,z,0,0);bh=true;}return bv;}
-#define OI(o,k) tab.oi[o][k]
-#define OF(o,k) tab.of[o][k]
-#define AQP(c) tab.aqp[c]
-#define PSL(c) psl[c]
-#define AQS(c) aqs[c]
-#define COL(o,k) col[o][k]
+#define OI(o,k) g->tab.oi[o][k]
+#define OF(o,k) g->tab.of[o][k]
+#define AQP(c) g->tab.aqp[c]
+#define PSL(c) g->psl[c]
+#define AQS(c) g->aqs[c]
+#define COL(o,k) (o<NCOL?g->col[o]:edge)[k]
  static constexpr int NVT[NVN]={NVTAB};static constexpr int US[NUSE]={USTAB};static constexpr int UE[NUSE]={UETAB};
 #include "gen_kern.inc"
  static double tri(const double*c,int ch,double u,double v,double w){const int a=GY*8,b=GX*GY*8;c+=ch;
   double p=c[0]+v*(c[8]-c[0]),q=c[b]+v*(c[b+8]-c[b]),r=c[a]+v*(c[a+8]-c[a]),s=c[a+b]+v*(c[a+b+8]-c[a+b]);double e=p+u*(q-p),f=r+u*(s-r);return e+w*(f-e);}
- void run(int64_t ox,int64_t oz,uint8_t*o){
-  makeTab(tab,ox,oz);
-  for(int i=0;i<CN;i++)for(int j=0;j<CN;j++){int c=i*CN+j;columnEval((i-CMARG)*4,(j-CMARG)*4,c);psl[c]=surfaceEval(c);}
-  for(int i=0;i<GX;i++)for(int j=0;j<GX;j++){int c=(i+CMARG)*CN+j+CMARG;double x=i*4,z=j*4;for(int k=0;k<GY;k++){double y=k*8-64;double*d=&cor[((i*GX+j)*GY+k)*8];
+ // 計算は4段階。同じ段階の中は番号ごとに独立なので、分担できる
+ static constexpr int STAGES=4;static int parts(int stage){return stage==0?CN:stage==1?GX:stage==2?AQN:32;}
+ void part(int stage,int i,uint8_t*o){
+  if(stage==0)for(int j=0;j<CN;j++){int c=i*CN+j;columnEval((i-CMARG)*4,(j-CMARG)*4,c);g->psl[c]=surfaceEval(c);}
+  else if(stage==1)for(int j=0;j<GX;j++){int c=(i+CMARG)*CN+j+CMARG;double x=i*4,z=j*4;for(int k=0;k<GY;k++){double y=k*8-64;double*d=&g->cor[((i*GX+j)*GY+k)*8];
    d[0]=corner0(x,y,z,c);d[1]=corner1(x,y,z,c);d[2]=corner2(x,y,z,c);d[3]=corner3(x,y,z,c);d[4]=corner4(x,y,z,c);d[5]=corner5(x,y,z,c);d[6]=corner6(x,y,z,c);d[7]=corner7(x,y,z,c);}}
-  for(int c=0;c<NAQ;c++){int l=c/(AQN*AQH)-1,n=(c/AQH)%AQN-1,m=c%AQH-7,q=tab.aqp[c];int x=l*16+(q&15),y=m*12+(q>>4&15),z=n*16+(q>>8&15),o=colAt(x,z);
-   bool a=deepDark(o,y),b=a;if((x|z)&3&&deepNear(o,y)){columnEval(x,z,NCOL);b=deepDark(NCOL,y);}
-   aqs[c]=aquiferStatus(x,y,z,a);aqs[NAQ+c]=a==b?aqs[c]:aquiferStatus(x,y,z,b);}
-  for(int i=0;i<32;i++)for(int j=0;j<32;j++)for(int yy=383;yy>=0;yy--){const double*c=&cor[((i*GX+j)*GY+(yy>>3))*8];int y=yy-64;double v=(yy&7)/8.0;
+  else if(stage==2)for(int c=i*AQN*AQH;c<(i+1)*AQN*AQH;c++){int l=i-1,n=(c/AQH)%AQN-1,m=c%AQH-7,q=AQP(c);
+   int x=l*16+(q&15),y=m*12+(q>>4&15),z=n*16+(q>>8&15),k=colAt(x,z);
+   bool a=deepDark(k,y),b=a;if((x|z)&3&&deepNear(k,y)){columnEval(x,z,NCOL);b=deepDark(NCOL,y);}
+   AQS(c)=aquiferStatus(x,y,z,a);AQS(NAQ+c)=a==b?AQS(c):aquiferStatus(x,y,z,b);}
+  else for(int j=0;j<32;j++)for(int yy=383;yy>=0;yy--){const double*c=&g->cor[((i*GX+j)*GY+(yy>>3))*8];int y=yy-64;double v=(yy&7)/8.0;
    for(int a=0;a<4;a++)for(int b=0;b<4;b++){double u=a/4.0,w=b/4.0;double d=squeezeD(tri(c,0,u,v,w));
     if(tri(c,1,u,v,w)>=0)d=min(d,tri(c,2,u,v,w)+1.5*max(abs(tri(c,3,u,v,w)),abs(tri(c,4,u,v,w))));
     int s=substance(i*4+a,y,j*4+b,d);
     if(s==1&&y<=50&&y>=-60&&veinEdge(y,tri(c,5,u,v,w))>=0.4&&max(abs(tri(c,6,u,v,w)),abs(tri(c,7,u,v,w)))<0.08)s=4;
     o[(yy*128+i*4+a)*128+j*4+b]=s;}}}
+ void run(int64_t ox,int64_t oz,uint8_t*o){makeTab(g->tab,ox,oz);for(int s=0;s<STAGES;s++)for(int i=0;i<parts(s);i++)part(s,i,o);}
 };
 constexpr int Kern::NVT[],Kern::US[],Kern::UE[];
 #undef real
@@ -144,5 +150,5 @@ struct Gpu{
   CK(vkResetFences(dev,1,&k.f));VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&k.cb;CK(vkQueueSubmit(q,1,&si,k.f));return true;}
  bool fetch(int i,uint8_t*o){const uint8_t*p;if(!wait(i,p))return false;memcpy(o,p,OUT_WORDS*4);return true;}
  // 結果の並びは [y*128*128 + x*128 + z]。次に submit するまで読める
- bool wait(int i,const uint8_t*&p){Slot&k=s[i];CK(vkWaitForFences(dev,1,&k.f,1,20000000000ull));if(!k.o.coh){VkMappedMemoryRange r{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,0,k.o.m,0,VK_WHOLE_SIZE};CK(vkInvalidateMappedMemoryRanges(dev,1,&r));}p=(const uint8_t*)k.o.p;return true;}
+ bool wait(int i,const uint8_t*&p){Slot&k=s[i];CK(vkWaitForFences(dev,1,&k.f,1,5000000000ull));if(!k.o.coh){VkMappedMemoryRange r{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,0,k.o.m,0,VK_WHOLE_SIZE};CK(vkInvalidateMappedMemoryRanges(dev,1,&r));}p=(const uint8_t*)k.o.p;return true;}
 };

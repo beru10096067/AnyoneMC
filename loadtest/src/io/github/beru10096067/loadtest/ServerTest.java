@@ -90,7 +90,7 @@ final class ServerTest {
         } catch (Exception e) {
             r.error = String.valueOf(e.getMessage());
         } finally {
-            synchronized (log) { for (String l : log) { if (l.contains("phone-agent")) r.tuner += l + "\n"; if (l.contains("] GPU")) { r.gpu += l.substring(l.indexOf("] GPU") + 2) + "\n"; r.gpuUsed = (r.gpuUsed || l.contains(": OK")) && !l.contains(": NG"); } } }
+            synchronized (log) { for (String l : log) { if (l.contains("phone-agent")) r.tuner += l + "\n"; int t = l.indexOf("] terrain: "); if (t >= 0) { t += 11; r.gpu += l.substring(t) + "\n"; if (l.startsWith("on,gpu", t)) r.gpuUsed = true; else if (l.startsWith("off,", t) || l.startsWith("count,cpu", t)) r.gpuUsed = false; } } }
             stop();
             delete(new File(dir, "world"));
         }

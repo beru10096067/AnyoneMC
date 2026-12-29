@@ -25,3 +25,9 @@ Thumbs.db
 
 # 負荷テストアプリの生成物
 loadtest/build/
+
+# 地形の計算の部品（Mojangの設定から作るので、tools/terrain/build.sh で毎回作る）
+tools/terrain/build/
+app/src/main/assets/agent/libterrain.so
+app/src/main/assets/agent/terrain-probe
+app/src/main/assets/agent/terrain.jar

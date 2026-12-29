@@ -90,6 +90,10 @@ jobs:
           java-version: 21
           cache: gradle
 
+      - name: 地形の計算の部品を作る
+        if: steps.plan.outputs.go == 'true'
+        run: NDK="$ANDROID_NDK_LATEST_HOME" tools/terrain/build.sh app/src/main/assets/agent "$RUNNER_TEMP/terrain"
+
       - name: テストと APK の作成
         if: steps.plan.outputs.go == 'true'
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease

@@ -26,8 +26,8 @@ public final class Patcher {
                     return new MethodVisitor(Opcodes.ASM9, m) {
                         @Override public void visitInsn(int op) {
                             if (op == Opcodes.ARETURN) {
-                                for (int i : new int[] {0, 1, 3, 4, 5}) visitVarInsn(Opcodes.ALOAD, i);
-                                visitMethodInsn(Opcodes.INVOKESTATIC, HOOK, "next", "(" + FUTURE + "Ldhn;" + EXECUTOR + "Ldhy;Lcne;Lddx;)" + FUTURE, false);
+                                for (int i : new int[] {0, 3, 4, 5}) visitVarInsn(Opcodes.ALOAD, i);
+                                visitMethodInsn(Opcodes.INVOKESTATIC, HOOK, "next", "(" + FUTURE + "Ldhn;Ldhy;Lcne;Lddx;)" + FUTURE, false);
                             }
                             super.visitInsn(op);
                         }

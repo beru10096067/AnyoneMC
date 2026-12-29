@@ -244,6 +244,7 @@ public class MainActivity extends Activity {
             add(c, text(t, 15, g2.gpuUsed && g2.genCps >= GOAL ? GREEN : INK, true), 4); sum.append(t).append('\n');
             bar(c, "今のアプリ", s.genCps, mx, f("毎秒%.0f", s.genCps), GREY); if (p) bar(c, "地表と洞窟を並列に", w.genCps, mx, f("毎秒%.0f", w.genCps), GREY);
             bar(c, "GPU＋並列", g2.genCps, mx, f("毎秒%.0f", g2.genCps), GREEN); bar(c, "目標", GOAL, mx, "毎秒30", GREY);
+            add(c, text("529チャンクを一度に頼んで測りました（版5までは1チャンクずつ頼んだので、数字は比べられません）。", 13, SUB, false), 10);
             add(c, text("今のアプリ" + (p ? " → 並列" : "") + " → GPU＋並列", 13, SUB, false), 10);
             row(c, sum, "生成（毎秒）", f("%.1f", s.genCps) + (p ? f(" → %.1f", w.genCps) : "") + f(" → %.1f", g2.genCps)); row(c, sum, "1チャンクのCPU（ミリ秒）", f("%.0f", s.genCpuMs) + (p ? f(" → %.0f", w.genCpuMs) : "") + f(" → %.0f", g2.genCpuMs));
             row(c, sum, "起動（秒）", f("%.0f", s.startSec) + (p ? f(" → %.0f", w.startSec) : "") + f(" → %.0f", g2.startSec)); row(c, sum, "Mobの処理（ミリ秒、GPU＋並列）", f("%.1f → %.1f", s.mobTickMs, g2.mobTickMs));

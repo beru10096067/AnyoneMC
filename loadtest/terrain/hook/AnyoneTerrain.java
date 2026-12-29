@@ -1,7 +1,6 @@
 import java.lang.reflect.Field;
 import java.util.Iterator;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -73,11 +72,12 @@ final class AnyoneTerrain {
     }
 
     /**
-     * 地形ができたら、同じスレッドでそのまま地表と洞窟も作り、段階を「洞窟まで済み」にする。
+     * 地形ができたら、並列の作業役でそのまま地表と洞窟も作り、段階を「洞窟まで済み」にする。
+     * 渡される Executor は1本の順番待ちなので使わない。
      * 公式はこの2つを1本の順番待ちで1チャンクずつ処理するので、地形が速くなるとここで詰まる。
      * 必要とする周りのチャンクの条件は、地形・地表・洞窟の3段階とも同じ（隣8チャンクのバイオームまで）。
      */
-    static CompletableFuture<ddx> next(CompletableFuture<ddx> noise, dhn generator, Executor workers, dhy random, cne structures, ddx chunk) {
+    static CompletableFuture<ddx> next(CompletableFuture<ddx> noise, dhn generator, dhy random, cne structures, ddx chunk) {
         if (!CHAIN || !(chunk instanceof des proto) || proto.x() != null || !(region(structures) instanceof aim region)) return noise;
         return noise.thenApplyAsync(done -> {
             generator.a(region, structures, random, done);
@@ -86,7 +86,7 @@ final class AnyoneTerrain {
             generator.a(region, region.A(), random, region.z_(), structures, done, dhg.a.a);
             proto.a(dec.i);
             return done;
-        }, workers);
+        }, ac.f());
     }
     private static final boolean CHAIN = !Boolean.getBoolean("anyone.terrain.nochain");
     private static final Field REGION = regionField();

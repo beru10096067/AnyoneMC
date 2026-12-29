@@ -6,6 +6,7 @@ int globalType(int y){return y<-54?3:2;}
 int sOffX(int i){return i==0?0:(i<5?i-3:(i<8?i-8:(i==8?1:i-11)));}
 int sOffZ(int i){return i==0?0:(i<5?-1:(i<9?0:1));}
 real depthAt(int o,int y){return ygrad(real(y),-64.0,320.0,1.5,-1.5)+COL(o,0);}
+// RULE: 4=1.21.2以降（まわりと水位が違う液体だけを、あとで流れを計算する対象にする） 8=1.21.9以降（地面より十分高い所の液体は対象にしない）
 bool deepDark(int o,int y){return COL(o,3)<-0.225&&depthAt(o,y)>0.9;}
 // 4ブロック単位の値と1ブロック単位の値で、deepDark が変わり得るか
 bool deepNear(int o,int y){real e=COL(o,3)+0.225,d=depthAt(o,y)-0.9;return e<0.05&&d>-0.15&&(e>-0.05||d<0.15);}
@@ -44,23 +45,29 @@ real pressure(int x,int y,int z,int A,int B){
 int cellAt(int c,int x,int z){
  int q=AQP(c),i=c/(AQN*AQH)-1-fdiv(x,16),k=(c/AQH)%AQN-1-fdiv(z,16);
  return (i==0||(i==1&&(q&15)<4))&&(k==0||(k==1&&((q>>8)&15)<4))?c:c+NAQ;}
+// チャンクごとの、これより上は地上の水位だけで決まる高さ。c = x*8+z
+int skipAbove(int c){int m=-64;if((RULE&8)==0)return 1000;
+ for(int i=-4;i<7;i++)for(int k=-4;k<7;k++){int s=PSL(colAt((c/8)*16+i*4,(c%8)*16+k*4));if(s!=NOSURF)m=max(m,s);}
+ return (fdiv(m+20,12)+1)*12+10;}
 // 0 air, 1 solid, 2 water, 3 lava, +8 = 後で流れを更新する液体
 int substance(int x,int y,int z,real d){
  if(d>0.0)return 1;
  if(y<-54)return 3;
+ if((RULE&8)!=0&&y>SKIP((x>>4)*8+(z>>4)))return fluidAt(globalLevel(y)*4+globalType(y),y);
  int l=fdiv(x-5,16),m=fdiv(y+1,12),n=fdiv(z-5,16);
- int d1=1<<30,d2=1<<30,d3=1<<30,c1=0,c2=0,c3=0;
+ int d1=1<<30,d2=1<<30,d3=1<<30,d4=1<<30,c1=0,c2=0,c3=0,c4=0;
  for(int i=0;i<2;i++)for(int j=-1;j<2;j++)for(int k=0;k<2;k++){
   int c=((l+i+1)*AQN+(n+k+1))*AQH+(m+j+7);int q=AQP(c);
   int dx=(l+i)*16+(q&15)-x,dy=(m+j)*12+((q>>4)&15)-y,dz=(n+k)*16+((q>>8)&15)-z;int e=dx*dx+dy*dy+dz*dz;
-  if(d1>=e){d3=d2;c3=c2;d2=d1;c2=c1;d1=e;c1=c;}else if(d2>=e){d3=d2;c3=c2;d2=e;c2=c;}else if(d3>=e){d3=e;c3=c;}}
+  if(d1>=e){d4=d3;c4=c3;d3=d2;c3=c2;d2=d1;c2=c1;d1=e;c1=c;}else if(d2>=e){d4=d3;c4=c3;d3=d2;c3=c2;d2=e;c2=c;}else if(d3>=e){d4=d3;c4=c3;d3=e;c3=c;}else if(d4>=e){d4=e;c4=c;}}
  int A=AQS(cellAt(c1,x,z));real s12=1.0-real(d2-d1)/25.0;int f=fluidAt(A,y);
- if(s12<=0.0)return (f>0&&s12>=-0.76)?f+8:f;
+ if(s12<=0.0)return f>0&&d2-d1<=44&&((RULE&4)==0||A!=AQS(cellAt(c2,x,z)))?f+8:f;
  if(f==2&&y-1<-54)return f+8;
  barrierReset();
  int B=AQS(cellAt(c2,x,z));if(d+s12*pressure(x,y,z,A,B)>0.0)return 1;
  int C=AQS(cellAt(c3,x,z));real s13=1.0-real(d3-d1)/25.0;if(s13>0.0){if(d+s12*s13*pressure(x,y,z,A,C)>0.0)return 1;}
  real s23=1.0-real(d3-d2)/25.0;if(s23>0.0){if(d+s12*s23*pressure(x,y,z,B,C)>0.0)return 1;}
+ if(f>0&&(RULE&4)!=0&&A==B&&(d3-d2>44||B==C)&&(d3-d1>44||(A==C&&(d4-d1>44||A==AQS(cellAt(c4,x,z))))))return f;
  return f>0?f+8:f;}
 real squeezeD(real v){real c=clamp(v*0.64,-1.0,1.0);return c/2.0-c*c*c/24.0;}
 real veinEdge(int y,real tog){ // >=0.4 => candidate

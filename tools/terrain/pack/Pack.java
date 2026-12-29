@@ -87,7 +87,14 @@ public final class Pack {
                 String doFill = "(" + BL + SM + RS + CA + "II)" + CA, noise = "(" + exec + BL + RS + SM + CA + ")" + CF;
                 targets.append(String.join(" ", k.getKey(), r.map(GEN), r.map(HOOK),
                     r.mapMethodName(GEN, "doFill", doFill) + r.mapMethodDesc(doFill), r.mapMethodName(GEN, "fillFromNoise", noise) + r.mapMethodDesc(noise),
-                    r.mapMethodDesc("(L" + GEN + ";" + BL + SM + RS + CA + "II)Z"), r.mapMethodDesc("(" + CA + ")V"), r.mapMethodDesc("(" + CF + "L" + GEN + ";" + RS + SM + CA + ")" + CF))).append('\n');
+                    r.mapMethodDesc("(L" + GEN + ";" + BL + SM + RS + CA + "II)Z"), r.mapMethodDesc("(" + CA + ")V"), r.mapMethodDesc("(" + CF + "L" + GEN + ";" + RS + SM + CA + ")" + CF)));
+                if (older(version, "1.20")) {
+                    String WR = "Lnet/minecraft/server/level/WorldGenRegion;", GS = L + "levelgen/GenerationStep$Carving;";
+                    String surface = "(" + WR + SM + RS + CA + ")V", carve = "(" + WR + "J" + RS + L + "biome/BiomeManager;" + SM + CA + GS + ")V";
+                    targets.append(' ').append(String.join(" ", r.mapMethodName(GEN, "buildSurface", surface) + r.mapMethodDesc(surface), r.mapMethodDesc("(" + CA + ")Z"),
+                        r.mapMethodName(GEN, "applyCarvers", carve) + r.mapMethodDesc(carve), r.mapMethodDesc("(" + CA + GS + ")Z")));
+                }
+                targets.append('\n');
             }
             Files.writeString(out.resolve("targets.txt"), targets);
             return String.join(" ", kinds.keySet());
@@ -110,6 +117,7 @@ public final class Pack {
         t.put("AQUIFERS", "isAquifersEnabled"); t.put("VEINS", "oreVeinsEnabled");
         String x = plain ? "x()" : "x", z = plain ? "z()" : "z";
         t.put("POSX", "pos." + x); t.put("POSZ", "pos." + z); t.put("BADX", "chunk.getPos()." + x); t.put("BADZ", "chunk.getPos()." + z);
+        if (older(v, "1.20")) s = s.replace("//@1.19 ", "");
         for (Map.Entry<String, String> e : t.entrySet()) s = s.replace("@" + e.getKey() + "@", e.getValue());
         return s;
     }

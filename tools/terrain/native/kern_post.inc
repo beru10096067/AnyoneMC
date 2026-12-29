@@ -61,12 +61,13 @@ int substance(int x,int y,int z,real d){
   int dx=(l+i)*16+(q&15)-x,dy=(m+j)*12+((q>>4)&15)-y,dz=(n+k)*16+((q>>8)&15)-z;int e=dx*dx+dy*dy+dz*dz;
   if(d1>=e){d4=d3;c4=c3;d3=d2;c3=c2;d2=d1;c2=c1;d1=e;c1=c;}else if(d2>=e){d4=d3;c4=c3;d3=d2;c3=c2;d2=e;c2=c;}else if(d3>=e){d4=d3;c4=c3;d3=e;c3=c;}else if(d4>=e){d4=e;c4=c;}}
  int A=AQS(cellAt(c1,x,z));real s12=1.0-real(d2-d1)/25.0;int f=fluidAt(A,y);
- if(s12<=0.0)return f>0&&d2-d1<=44&&((RULE&4)==0||A!=AQS(cellAt(c2,x,z)))?f+8:f;
+ // 近さの差は整数で比べる。GPUの割り算は、ちょうど0になる所で少しずれることがある
+ if(d2-d1>=25)return f>0&&d2-d1<=44&&((RULE&4)==0||A!=AQS(cellAt(c2,x,z)))?f+8:f;
  if(f==2&&y-1<-54)return f+8;
  barrierReset();
  int B=AQS(cellAt(c2,x,z));if(d+s12*pressure(x,y,z,A,B)>0.0)return 1;
- int C=AQS(cellAt(c3,x,z));real s13=1.0-real(d3-d1)/25.0;if(s13>0.0){if(d+s12*s13*pressure(x,y,z,A,C)>0.0)return 1;}
- real s23=1.0-real(d3-d2)/25.0;if(s23>0.0){if(d+s12*s23*pressure(x,y,z,B,C)>0.0)return 1;}
+ int C=AQS(cellAt(c3,x,z));real s13=1.0-real(d3-d1)/25.0;if(d3-d1<25){if(d+s12*s13*pressure(x,y,z,A,C)>0.0)return 1;}
+ real s23=1.0-real(d3-d2)/25.0;if(d3-d2<25){if(d+s12*s23*pressure(x,y,z,B,C)>0.0)return 1;}
  if(f>0&&(RULE&4)!=0&&A==B&&(d3-d2>44||B==C)&&(d3-d1>44||(A==C&&(d4-d1>44||A==AQS(cellAt(c4,x,z))))))return f;
  return f>0?f+8:f;}
 real squeezeD(real v){real c=clamp(v*0.64,-1.0,1.0);return c/2.0-c*c*c/24.0;}

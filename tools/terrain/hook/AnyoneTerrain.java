@@ -238,6 +238,7 @@ final class AnyoneTerrain {
                     section.setBlockState(x, y, z, state, false);
                     floor.update(x, wy, z, state);
                     surface.update(x, wy, z, state);
+                    //@1.19 if ((v & 7) == 3) ((ProtoChunk) chunk).addLight(at.set(bx + x, wy, bz + z)); // 1.19 系は、光る物（溶岩）の場所を置く側が登録する
                     if ((v & 14) == 10) chunk.@MARK@(at.set(bx + x, wy, bz + z));
                 }
             }

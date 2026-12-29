@@ -37,6 +37,7 @@ static void setRoot(uint64_t lo,uint64_t hi){
   for(double&v:PO[i])v=r->nextDouble()*256;for(int k=0;k<256;k++)PERM8[i][k]=k;for(int k=0;k<256;k++)std::swap(PERM8[i][k],PERM8[i][k+r->below(256-k)]);}
  Rng a=root.at(H_AQUIFER),o=root.at(H_ORE);AQ=forkOf(a);ORE=forkOf(o);}
 static int64_t fl(int64_t a,int64_t b){int64_t q=a/b;return q*b>a?q-1:q;}
+static int RULE=0; // 版ごとの計算の違い（kern_post.inc）
 struct Tab{int oi[NOCT][4];double of[NOCT][8];int aqp[NAQ];};
 static void makeTab(Tab&t,int64_t ox,int64_t oz){
  for(int i=0;i<NOCT;i++){const Oct&o=OCT[i];double org[4]={(double)ox,0,(double)oz,0};
@@ -50,7 +51,7 @@ static void makeTab(Tab&t,int64_t ox,int64_t oz){
 #define real double
 #define FEPS 1.0000000116860974e-07
 // 8×8チャンク分の途中の値。複数のスレッドが同じものを分担して埋める
-struct Grid{Tab tab;double col[NCOL][4];int psl[NCOL],aqs[NAQ*2];std::vector<double> cor;explicit Grid(bool full=true):cor(full?NCOR*8:0){}};
+struct Grid{Tab tab;double col[NCOL][4];int psl[NCOL],aqs[NAQ*2],skip[64];std::vector<double> cor;explicit Grid(bool full=true):cor(full?NCOR*8:0){}};
 struct Kern{
  std::shared_ptr<Grid> g;double edge[4];double NV[NUSE];bool bh=false;double bv=0;
  explicit Kern(bool full=true):g(new Grid(full)){} explicit Kern(std::shared_ptr<Grid> s):g(std::move(s)){}
@@ -66,6 +67,7 @@ struct Kern{
 #define AQP(c) g->tab.aqp[c]
 #define PSL(c) g->psl[c]
 #define AQS(c) g->aqs[c]
+#define SKIP(c) g->skip[c]
 #define COL(o,k) (o<NCOL?g->col[o]:edge)[k]
  static constexpr int NVT[NVN]={NVTAB};static constexpr int US[NUSE]={USTAB};static constexpr int UE[NUSE]={UETAB};
 #include "gen_kern.inc"
@@ -77,10 +79,10 @@ struct Kern{
   if(stage==0)for(int j=0;j<CN;j++){int c=i*CN+j;columnEval((i-CMARG)*4,(j-CMARG)*4,c);g->psl[c]=surfaceEval(c);}
   else if(stage==1)for(int j=0;j<GX;j++){int c=(i+CMARG)*CN+j+CMARG;double x=i*4,z=j*4;for(int k=0;k<GY;k++){double y=k*8-64;double*d=&g->cor[((i*GX+j)*GY+k)*8];
    d[0]=corner0(x,y,z,c);d[1]=corner1(x,y,z,c);d[2]=corner2(x,y,z,c);d[3]=corner3(x,y,z,c);d[4]=corner4(x,y,z,c);d[5]=corner5(x,y,z,c);d[6]=corner6(x,y,z,c);d[7]=corner7(x,y,z,c);}}
-  else if(stage==2)for(int c=i*AQN*AQH;c<(i+1)*AQN*AQH;c++){int l=i-1,n=(c/AQH)%AQN-1,m=c%AQH-7,q=AQP(c);
+  else if(stage==2){if(i<8)for(int j=0;j<8;j++)SKIP(i*8+j)=skipAbove(i*8+j);for(int c=i*AQN*AQH;c<(i+1)*AQN*AQH;c++){int l=i-1,n=(c/AQH)%AQN-1,m=c%AQH-7,q=AQP(c);
    int x=l*16+(q&15),y=m*12+(q>>4&15),z=n*16+(q>>8&15),k=colAt(x,z);
    bool a=deepDark(k,y),b=a;if((x|z)&3&&deepNear(k,y)){columnEval(x,z,NCOL);b=deepDark(NCOL,y);}
-   AQS(c)=aquiferStatus(x,y,z,a);AQS(NAQ+c)=a==b?AQS(c):aquiferStatus(x,y,z,b);}
+   AQS(c)=aquiferStatus(x,y,z,a);AQS(NAQ+c)=a==b?AQS(c):aquiferStatus(x,y,z,b);}}
   else for(int j=0;j<32;j++)for(int yy=383;yy>=0;yy--){const double*c=&g->cor[((i*GX+j)*GY+(yy>>3))*8];int y=yy-64;double v=(yy&7)/8.0;
    for(int a=0;a<4;a++)for(int b=0;b<4;b++){double u=a/4.0,w=b/4.0;double d=squeezeD(tri(c,0,u,v,w));
     if(tri(c,1,u,v,w)>=0)d=min(d,tri(c,2,u,v,w)+1.5*max(abs(tri(c,3,u,v,w)),abs(tri(c,4,u,v,w))));
@@ -145,7 +147,7 @@ struct Gpu{
    dis(0,0,8,15,1);bar(CS,RD);dis(1,0,9,7,GX);dis(2,0,(NAQ+15)/16,1,1);bar(CS,RD);for(int y=0;y<384;y+=32)dis(3,y,32,4,32);bar(VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);CK(vkEndCommandBuffer(k.cb));}
   return true;}
  bool submit(int i,int64_t ox,int64_t oz){static Tab t;makeTab(t,ox,oz);return submit(i,t);}
- bool submit(int i,const Tab&t){Slot&k=s[i];uint32_t*T=(uint32_t*)k.t.p;memcpy(T+T_OI,t.oi,sizeof t.oi);float f[8];for(int o=0;o<NOCT;o++){for(int j=0;j<8;j++)f[j]=(float)t.of[o][j];memcpy(T+T_OF+o*8,f,32);}memcpy(T+T_AQP,t.aqp,sizeof t.aqp);
+ bool submit(int i,const Tab&t){Slot&k=s[i];uint32_t*T=(uint32_t*)k.t.p;memcpy(T+T_OI,t.oi,sizeof t.oi);float f[8];for(int o=0;o<NOCT;o++){for(int j=0;j<8;j++)f[j]=(float)t.of[o][j];memcpy(T+T_OF+o*8,f,32);}memcpy(T+T_AQP,t.aqp,sizeof t.aqp);T[T_RULE]=RULE;
   if(!k.t.coh){VkMappedMemoryRange r{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,0,k.t.m,0,VK_WHOLE_SIZE};CK(vkFlushMappedMemoryRanges(dev,1,&r));}
   CK(vkResetFences(dev,1,&k.f));VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&k.cb;CK(vkQueueSubmit(q,1,&si,k.f));return true;}
  bool fetch(int i,uint8_t*o){const uint8_t*p;if(!wait(i,p))return false;memcpy(o,p,OUT_WORDS*4);return true;}

@@ -144,12 +144,15 @@ void JNICALL onInit(jvmtiEnv*,JNIEnv*e,jthread){
  jclass k=loadPatcher(e);
  if(!failed(e)&&k&&(patch=e->GetStaticMethodID(k,"patch","(Ljava/lang/String;[B)[B"))&&names(e,k)){patcher=(jclass)e->NewGlobalRef(k);ti->SetEventNotificationMode(JVMTI_ENABLE,JVMTI_EVENT_CLASS_FILE_LOAD_HOOK,nullptr);}
  failed(e);e->PopLocalFrame(nullptr);}
+// 1.21.2 と 1.21.9 で、あとで流れを計算する液体の選び方が変わった（26.x は 1.21.9 と同じ）
+int flowRule(const std::string&v){int a=0,b=0,c=0;sscanf(v.c_str(),"%d.%d.%d",&a,&b,&c);if(a>1)return 12;return b<21||(b==21&&c<2)?0:c<9?4:12;}
 }
 // 失敗しても JNI_OK を返す。エラーを返すと JVM が起動しない
 extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM*vm,char*options,void*){
  if(!options||!*options)return JNI_OK;
  jar=options;size_t c=jar.rfind(',');if(c!=std::string::npos&&jar.substr(c)==",cpu"){onCpu=true;jar.resize(c);}
  c=jar.rfind(',');if(c==std::string::npos)return JNI_OK;version=jar.substr(c+1);jar.resize(c);
+ RULE=flowRule(version);
  if(vm->GetEnv((void**)&ti,JVMTI_VERSION_11)!=JNI_OK)return JNI_OK;
  jvmtiEventCallbacks cb;memset(&cb,0,sizeof cb);cb.VMInit=onInit;cb.ClassFileLoadHook=onClass;
  if(ti->SetEventCallbacks(&cb,sizeof cb)==JVMTI_ERROR_NONE)ti->SetEventNotificationMode(JVMTI_ENABLE,JVMTI_EVENT_VM_INIT,nullptr);

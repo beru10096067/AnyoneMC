@@ -112,7 +112,8 @@ final class AnyoneTerrain {
                     if (TRUST) say("settings," + Long.toHexString(h));
                     if (TRUST || EXPECTED.contains(" " + Long.toHexString(h) + " ")) r |= GPU_OK; else say("custom," + Long.toHexString(h));
                 }
-                if (CHAIN && plain(generator, s)) r |= CHAIN_OK;
+                // Moonrise は段階の進め方が独自で、済ませた地表と洞窟をもう一度作ってしまう
+                if (CHAIN && !modLoaded("moonrise") && plain(generator, s)) r |= CHAIN_OK;
             }
         } catch (Throwable e) {
             say("custom," + e.toString().replace(',', ' '));

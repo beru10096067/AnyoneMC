@@ -1,5 +1,5 @@
-// Minecraft 1.20.1 のサーバー（公式・Fabric・Forge）の地形計算（doFill）を差し替える JVMTI エージェント。
-// 使い方: -agentpath:libterrain.so=terrain.jar（GPU）  -agentpath:libterrain.so=terrain.jar,cpu（同じ計算をCPUで行う）
+// Minecraft のサーバー（公式・Fabric・Forge・NeoForge。版は versions.txt）の地形計算（doFill）を差し替える JVMTI エージェント。
+// 使い方: -agentpath:libterrain.so=terrain.jar,1.20.1（GPU）  -agentpath:libterrain.so=terrain.jar,1.20.1,cpu（同じ計算をCPUで行う）
 // 途中で何が失敗しても、サーバーは元の計算のまま動く。
 #include <condition_variable>
 #include <map>
@@ -90,7 +90,7 @@ void take(int cx,int cz,uint8_t*out,int8_t*head){
  std::lock_guard<std::mutex> l(m);r->used|=1ull<<c;if(!~r->used)regions.erase({rx,rz});}
 
 // ---------------- Java とのつなぎ ----------------
-jvmtiEnv*ti;std::string jar;jclass patcher;jmethodID patch;
+jvmtiEnv*ti;std::string jar,version;std::vector<std::string> targets;jclass patcher;jmethodID patch;
 bool failed(JNIEnv*e){if(!e->ExceptionCheck())return false;e->ExceptionDescribe();e->ExceptionClear();return true;}
 
 jstring JNICALL jInit(JNIEnv*e,jclass,jlong lo,jlong hi){
@@ -119,31 +119,37 @@ jclass loadPatcher(JNIEnv*e){
  jobject l=e->NewObject(urls,e->GetMethodID(urls,"<init>","([Ljava/net/URL;Ljava/lang/ClassLoader;)V"),all,parent);if(!l)return nullptr;
  return (jclass)e->CallObjectMethod(l,e->GetMethodID(cl,"loadClass","(Ljava/lang/String;)Ljava/lang/Class;"),e->NewStringUTF("terrain.Patcher"));}
 // 差し替え用のクラスを、書き換える相手と同じパッケージに置く。最後の1つが本体
-jclass defineHook(JNIEnv*e,jobject loader,jstring target){
- auto all=(jobjectArray)e->CallStaticObjectMethod(patcher,e->GetStaticMethodID(patcher,"hook","(Ljava/lang/String;)[[B"),target);if(e->ExceptionCheck()||!all)return nullptr;
+jclass defineHook(JNIEnv*e,jobject loader){
+ auto all=(jobjectArray)e->CallStaticObjectMethod(patcher,e->GetStaticMethodID(patcher,"hook","()[[B"));if(e->ExceptionCheck()||!all)return nullptr;
  jclass k=nullptr;for(int i=0,c=e->GetArrayLength(all);i<c;i++){
  auto a=(jbyteArray)e->GetObjectArrayElement(all,i);
  jsize n=e->GetArrayLength(a);std::vector<jbyte> b(n);e->GetByteArrayRegion(a,0,n,b.data());
  k=e->DefineClass(nullptr,loader,b.data(),n);if(!k)return nullptr;}
  return e->RegisterNatives(k,NATIVES,3)?nullptr:k;}
 void JNICALL onClass(jvmtiEnv*,JNIEnv*e,jclass,jobject loader,const char*name,jobject,jint len,const unsigned char*data,jint*nl,unsigned char**nd){
- static const char*const TARGETS[]={"dhn","net/minecraft/class_3754","net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator"}; // 公式、Fabric、Forge
- if(!loader||!name||!patcher||std::none_of(std::begin(TARGETS),std::end(TARGETS),[&](const char*t){return !strcmp(name,t);}))return;
+ if(!loader||!name||!patcher||std::none_of(targets.begin(),targets.end(),[&](const std::string&t){return t==name;}))return;
  if(e->PushLocalFrame(32)){failed(e);return;}
  jbyteArray in=e->NewByteArray(len);jstring target=e->NewStringUTF(name);if(in&&target){e->SetByteArrayRegion(in,0,len,(const jbyte*)data);
   auto o=(jbyteArray)e->CallStaticObjectMethod(patcher,patch,target,in);unsigned char*b;
-  if(!failed(e)&&o&&defineHook(e,loader,target)&&!failed(e)){jsize n=e->GetArrayLength(o);if(ti->Allocate(n,&b)==JVMTI_ERROR_NONE){e->GetByteArrayRegion(o,0,n,(jbyte*)b);*nl=n;*nd=b;}}}
+  if(!failed(e)&&o&&defineHook(e,loader)&&!failed(e)){jsize n=e->GetArrayLength(o);if(ti->Allocate(n,&b)==JVMTI_ERROR_NONE){e->GetByteArrayRegion(o,0,n,(jbyte*)b);*nl=n;*nd=b;}}}
  failed(e);e->PopLocalFrame(nullptr);}
+// 書き換える相手の名前は環境（公式、Fabric、Forge）で違う。知らない版なら false
+bool names(JNIEnv*e,jclass k){
+ auto s=(jstring)e->CallStaticObjectMethod(k,e->GetStaticMethodID(k,"targets","(Ljava/lang/String;)Ljava/lang/String;"),e->NewStringUTF(version.c_str()));if(failed(e)||!s)return false;
+ const char*c=e->GetStringUTFChars(s,nullptr);if(!c)return false;
+ for(const char*p=c;;){const char*q=strchr(p,',');targets.emplace_back(p,q?q-p:strlen(p));if(!q)break;p=q+1;}
+ e->ReleaseStringUTFChars(s,c);return true;}
 void JNICALL onInit(jvmtiEnv*,JNIEnv*e,jthread){
  if(e->PushLocalFrame(32)){failed(e);return;}
  jclass k=loadPatcher(e);
- if(!failed(e)&&k&&(patch=e->GetStaticMethodID(k,"patch","(Ljava/lang/String;[B)[B"))){patcher=(jclass)e->NewGlobalRef(k);ti->SetEventNotificationMode(JVMTI_ENABLE,JVMTI_EVENT_CLASS_FILE_LOAD_HOOK,nullptr);}
+ if(!failed(e)&&k&&(patch=e->GetStaticMethodID(k,"patch","(Ljava/lang/String;[B)[B"))&&names(e,k)){patcher=(jclass)e->NewGlobalRef(k);ti->SetEventNotificationMode(JVMTI_ENABLE,JVMTI_EVENT_CLASS_FILE_LOAD_HOOK,nullptr);}
  failed(e);e->PopLocalFrame(nullptr);}
 }
 // 失敗しても JNI_OK を返す。エラーを返すと JVM が起動しない
 extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM*vm,char*options,void*){
  if(!options||!*options)return JNI_OK;
  jar=options;size_t c=jar.rfind(',');if(c!=std::string::npos&&jar.substr(c)==",cpu"){onCpu=true;jar.resize(c);}
+ c=jar.rfind(',');if(c==std::string::npos)return JNI_OK;version=jar.substr(c+1);jar.resize(c);
  if(vm->GetEnv((void**)&ti,JVMTI_VERSION_11)!=JNI_OK)return JNI_OK;
  jvmtiEventCallbacks cb;memset(&cb,0,sizeof cb);cb.VMInit=onInit;cb.ClassFileLoadHook=onClass;
  if(ti->SetEventCallbacks(&cb,sizeof cb)==JVMTI_ERROR_NONE)ti->SetEventNotificationMode(JVMTI_ENABLE,JVMTI_EVENT_VM_INIT,nullptr);

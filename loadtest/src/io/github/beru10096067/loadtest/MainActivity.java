@@ -202,7 +202,7 @@ public class MainActivity extends Activity {
         List<String> cmd = new ArrayList<>(Arrays.asList(libs + "/libbench_exec.so", "exec", "fast"));
         cmd.addAll(Arrays.asList(h + "/bin/java", "-Xms512M", "-Xmx" + mx + "M", "-Dfile.encoding=UTF-8", "-Djava.awt.headless=true", "-Djava.io.tmpdir=" + d + "/tmp", "-Duser.home=" + d, "-XX:+PerfDisableSharedMem", "-XX:ErrorFile=" + d + "/hs_err.log", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=200", "-XX:+DisableExplicitGC"));
         List<String> agents = new ArrayList<>(); agents.add("-agentpath:" + place(new FileInputStream(libs + "/libphone-agent.so"), "libphone-agent.so"));
-        if (!mode.equals("fast")) agents.add("-agentpath:" + place(new FileInputStream(libs + "/libterrain.so"), "libterrain.so") + "=" + place(getAssets().open("terrain.jar"), "terrain.jar"));
+        if (!mode.equals("fast")) agents.add("-agentpath:" + place(new FileInputStream(libs + "/libterrain.so"), "libterrain.so") + "=" + place(getAssets().open("terrain.jar"), "terrain.jar") + ",1.20.1");
         for (String a : agents) if (loads(env(new ProcessBuilder(h + "/bin/java", "-Xmx64M", a, "-version"), h, d))) cmd.add(a);
         if (mode.equals("chain")) cmd.add("-Danyone.terrain.off=true");
         cmd.addAll(Arrays.asList("-jar", d + "/server.jar", "nogui"));

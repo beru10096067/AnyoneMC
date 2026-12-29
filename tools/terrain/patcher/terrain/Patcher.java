@@ -5,32 +5,46 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.*;
 import org.objectweb.asm.*;
 
-/** 1.20.1 の NoiseBasedChunkGenerator の doFill の入口と出口、fillFromNoise の出口に、AnyoneTerrain の呼び出しを足す。 */
+/** NoiseBasedChunkGenerator の doFill の入口と出口、fillFromNoise の出口に、AnyoneTerrain の呼び出しを足す。 */
 public final class Patcher {
-    /** 環境ごとの名前。targets.txt の1行で、並びは remap/Remap.java が書く順 */
-    private static String[] find(String target) throws IOException {
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(Patcher.class.getResourceAsStream("/targets.txt"), StandardCharsets.UTF_8))) {
-            for (String l; (l = r.readLine()) != null; ) if (l.startsWith(target + " ")) return l.split(" ");
+    /** この版で使われうる名前。1行が1つの環境で、並びは pack/Pack.java が書く順 */
+    private static List<String[]> all = List.of();
+    private static String version;
+    private static String[] chosen;
+
+    /** 書き換える相手のクラス名を「,」でつなげて返す。知らない版なら null */
+    public static String targets(String v) throws IOException {
+        InputStream in = Patcher.class.getResourceAsStream("/" + v + "/targets.txt");
+        if (in == null) return null;
+        List<String[]> l = new ArrayList<>(); Set<String> names = new LinkedHashSet<>();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            for (String s; (s = r.readLine()) != null; ) { String[] t = s.split(" "); l.add(t); names.add(t[1]); }
         }
-        return null;
+        version = v; all = l;
+        return String.join(",", names);
     }
 
     /** この環境用の差し替えクラス。内側のクラスから順に、最後が本体 */
-    public static byte[][] hook(String target) throws IOException {
-        String[] t = find(target);
+    public static byte[][] hook() throws IOException {
         String[] inner = {"$Walk$Foreign", "$Walk", ""};
-        byte[][] all = new byte[inner.length][];
-        for (int i = 0; i < all.length; i++) try (InputStream in = Patcher.class.getResourceAsStream("/hook/" + t[1] + inner[i] + ".bin")) { all[i] = in.readAllBytes(); }
-        return all;
+        byte[][] out = new byte[inner.length][];
+        for (int i = 0; i < out.length; i++) try (InputStream in = Patcher.class.getResourceAsStream("/" + version + "/" + chosen[0] + "/AnyoneTerrain" + inner[i] + ".bin")) { out[i] = in.readAllBytes(); }
+        return out;
     }
 
-    /** 目当てのメソッドがちょうど1つずつ無ければ、別の版なので null（書き換えない） */
-    public static byte[] patch(String target, byte[] code) throws IOException {
-        String[] t = find(target);
-        if (t == null) return null;
-        String hook = t[1], doFill = t[2], fromNoise = t[3], fill = t[4], check = t[5], next = t[6];
+    /** 同じクラス名でも、Forge と NeoForge のように中身の名前が違うことがある。目当てのメソッドがちょうど1つずつある環境を選ぶ。無ければ null（書き換えない） */
+    public static byte[] patch(String target, byte[] code) {
+        for (String[] t : all) if (t[1].equals(target)) { byte[] b = patch(t, code); if (b != null) { chosen = t; return b; } }
+        return null;
+    }
+
+    private static byte[] patch(String[] t, byte[] code) {
+        String hook = t[2], doFill = t[3], fromNoise = t[4], fill = t[5], check = t[6], next = t[7];
+        // 1.20.6 までは、最初の引数が Executor
+        int first = Type.getArgumentTypes(fromNoise.substring(fromNoise.indexOf('('))).length - 2;
         int[] found = {0};
         ClassWriter w = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         new ClassReader(code).accept(new ClassVisitor(Opcodes.ASM9, w) {
@@ -42,7 +56,7 @@ public final class Patcher {
                     return new MethodVisitor(Opcodes.ASM9, m) {
                         @Override public void visitInsn(int op) {
                             if (op == Opcodes.ARETURN) {
-                                for (int i : new int[] {0, 3, 4, 5}) visitVarInsn(Opcodes.ALOAD, i);
+                                for (int i : new int[] {0, first, first + 1, first + 2}) visitVarInsn(Opcodes.ALOAD, i);
                                 visitMethodInsn(Opcodes.INVOKESTATIC, hook, "next", next, false);
                             }
                             super.visitInsn(op);

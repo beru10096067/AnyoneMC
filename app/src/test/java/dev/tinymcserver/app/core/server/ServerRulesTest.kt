@@ -14,6 +14,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class ServerRulesTest {
 
@@ -32,12 +34,15 @@ class ServerRulesTest {
         assertFalse(PhoneAgent.usesMemo(InstanceConfig("a", "vanilla", "1.20.1")))
     }
 
-    @Test fun `地形の部品は 1_20_1 の対応サーバーだけに付ける`() {
+    @Test fun `地形の部品は対応する種類と版だけに付ける`() {
         for (type in listOf("vanilla", "fabric", "forge", "neoforge")) assertTrue(PhoneAgent.usesTerrain(InstanceConfig("a", type, "1.20.1"), 17))
         for (type in listOf("paper", "purpur", "folia", "gale")) assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", type, "1.20.1"), 17))
-        assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", "vanilla", "1.20.4"), 17))
-        assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", "vanilla", "1.20.1"), 11))
-        assertEquals("-agentpath:/a/t.so=/a/t.jar,cpu", PhoneAgent.terrainArg(File("/a/t.so"), File("/a/t.jar"), false))
+        assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", "vanilla", "1.16.5"), 11))
+        val jar = File(tmp.root, "t.jar")
+        ZipOutputStream(jar.outputStream()).use { it.putNextEntry(ZipEntry("1.21.1/targets.txt")) }
+        assertTrue(PhoneAgent.knows(jar, "1.21.1"))
+        assertFalse(PhoneAgent.knows(jar, "1.21"))
+        assertEquals("-agentpath:/a/t.so=/a/t.jar,1.21.1,cpu", PhoneAgent.terrainArg(File("/a/t.so"), File("/a/t.jar"), "1.21.1", false))
     }
 
     @Test fun `GPUは1回だけ試し、途中で止まった端末では使わない`() {

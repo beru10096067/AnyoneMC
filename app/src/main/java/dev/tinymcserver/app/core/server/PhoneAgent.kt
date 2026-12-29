@@ -8,11 +8,12 @@ import dev.tinymcserver.app.core.storage.Paths
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 
 /**
  * 启动服务端时附加的原生代理（源码在 tools/phone-agent）：在类加载时改掉服务端空转等待的间隔，
  * 使空闲时的 CPU 唤醒次数从每秒数千次降到约一千次；并在游玩中自动比较大小核的分配，选用本机最快的一种。
- * 1.20.1 では tools/terrain も付け、地形を GPU か C++ で計算する。
+ * 対応する版（tools/terrain/versions.txt）では tools/terrain も付け、地形を GPU か C++ で計算する。
  * Forge 1.20.1 还会附加 tools/phone-agent/memo：周围没有变化时沿用上次的计算结果。不改动任何服务端文件，也不需要模组。
  */
 object PhoneAgent {
@@ -47,15 +48,20 @@ object PhoneAgent {
         if (!usesTerrain(cfg, major)) return null
         val lib = install(ctx, TERRAIN)
         val jar = install(ctx, TERRAIN_JAR)
-        val arg = terrainArg(lib, jar, gpuUsable(ctx))
+        if (!knows(jar, cfg.mcVersion)) return null
+        val arg = terrainArg(lib, jar, cfg.mcVersion, gpuUsable(ctx))
         arg.takeIf { usable.getOrPut(major to arg) { loads(Paths.jreHome(ctx, major), arg, instanceDir) } }
     }.getOrNull()
 
     /** 部品のクラスは Java 17 用。Paper 系は地形を作る仕組みが違うので付けない */
-    internal fun usesTerrain(cfg: InstanceConfig, major: Int): Boolean = major >= 17 && cfg.mcVersion == "1.20.1" &&
+    internal fun usesTerrain(cfg: InstanceConfig, major: Int): Boolean = major >= 17 &&
         cfg.type in setOf(ServerType.VANILLA, ServerType.FABRIC, ServerType.FORGE, ServerType.NEOFORGE)
 
-    internal fun terrainArg(lib: File, jar: File, gpu: Boolean): String = LaunchArgs.agent(lib, jar) + if (gpu) "" else ",cpu"
+    /** 対応する版は部品の中に入っている。版が増えても、アプリ側に一覧を持たなくてよい */
+    internal fun knows(jar: File, version: String): Boolean = ZipFile(jar).use { it.getEntry("$version/targets.txt") != null }
+
+    internal fun terrainArg(lib: File, jar: File, version: String, gpu: Boolean): String =
+        LaunchArgs.agent(lib, jar) + "," + version + if (gpu) "" else ",cpu"
 
     /**
      * この端末のGPUで地形を正しく速く計算できるか。別のプロセスで1回だけ試して覚えておき、

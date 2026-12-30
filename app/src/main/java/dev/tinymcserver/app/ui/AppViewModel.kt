@@ -63,6 +63,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 InstanceStore.remove(ctx, id)
                 _instances.value = InstanceStore.load(ctx)
                 ServerManager.controllerOrNull(id)?.let {
+                    it.cancelAutoBackup()
                     it.forceKill()
                     it.awaitExit(20_000)
                 }
@@ -111,6 +112,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (worldOnly) t("世界备份完成") else t("全量备份完成")
         }
 
+    fun deleteBackup(inst: ServerInstance, file: File) =
+        runBackupJob(inst, "删除失败：%s") {
+            BackupManager.delete(ctx, inst.id, listOf(file))
+            null
+        }
+
+    fun exportBackup(inst: ServerInstance, file: File, uri: android.net.Uri) =
+        runBackupJob(inst, "导出失败：%s") { onFile ->
+            BackupManager.export(ctx, inst.id, file, uri, onFile)
+            t("已导出到所选位置")
+        }
+
     fun restore(inst: ServerInstance, zip: File) =
         runBackupJob(inst, "恢复失败：%s") { onFile ->
             BackupManager.restore(ctx, inst, zip, onFile)
@@ -127,7 +140,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun runBackupJob(
         inst: ServerInstance,
         failure: String,
-        block: suspend ((String) -> Unit) -> String,
+        block: suspend ((String) -> Unit) -> String?,
     ) {
         if (!_backupJob.compareAndSet(null, inst.id to "")) return
         viewModelScope.launch {
@@ -140,7 +153,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _backupJob.value = null
             }
-            toast(message)
+            message?.let { toast(it) }
         }
     }
 

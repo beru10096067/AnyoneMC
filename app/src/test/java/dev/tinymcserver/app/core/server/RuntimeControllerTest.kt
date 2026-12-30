@@ -3,7 +3,9 @@ package dev.tinymcserver.app.core.server
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.AssetManager
+import dev.tinymcserver.app.core.backup.AutoBackups
 import dev.tinymcserver.app.core.backup.BackupManager
+import dev.tinymcserver.app.core.backup.BackupStore
 import dev.tinymcserver.app.core.model.InstanceConfig
 import dev.tinymcserver.app.core.model.InstanceState
 import dev.tinymcserver.app.core.model.ServerInstance
@@ -134,7 +136,8 @@ class RuntimeControllerTest {
         startReady()
         c.sendCommand("stop")
         awaitState(InstanceState.STOPPED)
-        assertFalse(c.needsKeepAlive)
+        // 自動バックアップの間は、止めずに待ってもらう
+        await("idle") { !c.needsKeepAlive }
     }
 
     @Test fun `crash schedules a restart and keeps the service alive`() {
@@ -149,7 +152,9 @@ class RuntimeControllerTest {
     @Test fun `live backup pauses saving and resumes it`() {
         startReady()
         val zip = runBlocking { BackupManager.backup(ctx, inst, worldOnly = true) }
-        ZipFile(zip).use { z ->
+        val out = File(ctx.cacheDir, "live.zip")
+        out.outputStream().use { BackupStore(zip.parentFile!!).exportZip(zip, it) }
+        ZipFile(out).use { z ->
             val e = z.getEntry("world/level.dat")
             assertEquals("flushed", z.getInputStream(e).reader().readText())
         }
@@ -157,6 +162,42 @@ class RuntimeControllerTest {
         val cmds = File(dir, "commands.log").readLines().filter { it.startsWith("save") }
         assertEquals(listOf("save-off", "save-all flush", "save-on"), cmds)
         assertThrows(IllegalStateException::class.java) { runBlocking { BackupManager.restore(ctx, inst, zip) } }
+    }
+
+    private fun autos() = BackupManager.list(ctx, inst.id).filter { BackupManager.kind(it) == AutoBackups.KIND }
+
+    private fun world(name: String) = File(dir, "world/$name").apply { parentFile!!.mkdirs() }
+
+    @Test fun `a normal stop leaves an automatic backup that can be restored`() {
+        world("level.dat").writeText("before")
+        startReady()
+        c.requestStop()
+        await("auto backup") { autos().size == 1 && !c.needsKeepAlive }
+        val saved = world("level.dat").readText()
+        world("level.dat").writeText("broken")
+        runBlocking { BackupManager.restore(ctx, inst, autos().single()) }
+        assertEquals(saved, world("level.dat").readText())
+    }
+
+    @Test fun `a crash leaves no automatic backup`() {
+        world("level.dat").writeText("before")
+        startReady()
+        c.sendCommand("crash")
+        awaitState(InstanceState.CRASHED)
+        Thread.sleep(1_000)
+        assertEquals(0, autos().size)
+    }
+
+    @Test fun `starting again does not wait for the automatic backup`() {
+        world("level.dat").writeText("before")
+        repeat(200) { world("region/f$it.dat").writeBytes(ByteArray(4 shl 20) { i -> (i * 31 + it).toByte() }) }
+        startReady()
+        c.requestStop()
+        await("backup running") { c.state.value.state == InstanceState.STOPPED && c.needsKeepAlive }
+        startReady()
+        assertEquals(InstanceState.RUNNING, c.state.value.state)
+        assertEquals(0, autos().size)
+        assertEquals(emptyList<String>(), File(Paths.backupsDir(ctx, inst.id), "store").list().orEmpty().toList())
     }
 
     @Test fun `properties edits reach the instance at start`() {

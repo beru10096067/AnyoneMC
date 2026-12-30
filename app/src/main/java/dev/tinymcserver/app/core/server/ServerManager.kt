@@ -3,6 +3,7 @@ package dev.tinymcserver.app.core.server
 import android.content.Context
 import android.system.Os
 import android.system.OsConstants
+import dev.tinymcserver.app.core.backup.AutoBackups
 import dev.tinymcserver.app.core.backup.BackupArchive
 import dev.tinymcserver.app.core.model.InstanceState
 import dev.tinymcserver.app.core.model.InstanceRuntime
@@ -17,12 +18,14 @@ import dev.tinymcserver.app.core.tunnel.Friends
 import dev.tinymcserver.app.core.storage.ServerProperties
 import dev.tinymcserver.app.core.util.DeviceHealthReader
 import dev.tinymcserver.app.core.util.ProcessUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -101,6 +104,11 @@ class RuntimeController(
     private var memJob: Job? = null
     private var pregenJob: Job? = null
     @Volatile private var pregen: PregenEngine? = null
+    @Volatile private var autoBackup: Job? = null
+    /** 前の自動バックアップの後に、誰かが遊んだか */
+    @Volatile private var playedSinceBackup = false
+    private var emptySince = 0L
+    private var autoBackupAt = 0L
     private val trim by lazy { MemoryTrim(MemoryTrim.file(dir)) }
 
     private val writeLock = Any()
@@ -132,6 +140,16 @@ class RuntimeController(
     fun start(restart: Boolean = false) {
         synchronized(lifecycle) {
             if (!isIdle()) return
+            val auto = autoBackup
+            if (maintenance && auto?.isActive == true) {
+                // 自動バックアップは人を待たせない。取りやめて、すぐに起動する
+                auto.cancel()
+                scope.launch {
+                    auto.join()
+                    start(restart)
+                }
+                return
+            }
             if (maintenance) {
                 appendLocal(t("正在安装、备份或恢复，完成后再启动"))
                 return
@@ -151,6 +169,11 @@ class RuntimeController(
 
     /** 在服务端停止的前提下执行 [block]，期间禁止启动 */
     suspend fun <T> withMaintenance(block: suspend () -> T): T {
+        cancelAutoBackup()
+        return maintain(block)
+    }
+
+    private suspend fun <T> maintain(block: suspend () -> T): T {
         synchronized(lifecycle) {
             if (!isIdle()) throw IllegalStateException(t("请先停止服务端"))
             if (maintenance) throw IllegalStateException(t("已有安装、备份或恢复正在进行"))
@@ -527,6 +550,8 @@ class RuntimeController(
             }
             if (end == InstanceState.CRASHED) scheduleRestart(uptime)
         }
+        // 落ちたときはワールドが書きかけかもしれないので作らない
+        if (code == 0 && r.ready && _state.value.state == InstanceState.STOPPED) startAutoBackup(running = false)
     }
 
     /**
@@ -702,6 +727,43 @@ class RuntimeController(
         _state.update { it.copy(pregen = engine.status) }
     }
 
+    /** サーバーが正常に止まった直後と、動いていて人がいなくなったときに、ワールドを自動で残す */
+    private fun startAutoBackup(running: Boolean) = synchronized(lifecycle) {
+        if (maintenance || autoBackup?.isActive == true) return@synchronized
+        autoBackupAt = System.currentTimeMillis()
+        playedSinceBackup = false
+        autoBackup = scope.launch {
+            try {
+                val text = AutoBackups.run(appCtx, instance) { block ->
+                    if (running) withSavingPaused(block) else maintain(block)
+                }
+                text?.let { appendLocal(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (running) playedSinceBackup = true
+                appendLocal(t("自动备份失败：%s", e.message))
+            }
+        }
+    }
+
+    suspend fun cancelAutoBackup() {
+        autoBackup?.cancelAndJoin()
+    }
+
+    /** 動かし続けるサーバーや、Android に止められたサーバーでも、バックアップが残るようにする */
+    private fun tickAutoBackup(busy: Boolean) {
+        val now = System.currentTimeMillis()
+        if (_state.value.players > 0) {
+            playedSinceBackup = true
+            emptySince = 0L
+            return
+        }
+        if (emptySince == 0L) emptySince = now
+        if (busy || !AutoBackups.due(playedSinceBackup, now - emptySince, now - autoBackupAt)) return
+        startAutoBackup(running = true)
+    }
+
     private fun startMemorySampler(r: Run) {
         memJob?.cancel()
         memJob = scope.launch {
@@ -712,6 +774,7 @@ class RuntimeController(
                     _state.update {
                         it.copy(pid = pid, memoryUsedMb = used, memoryMaxMb = instance.config.xmxMb.toLong())
                     }
+                    tickAutoBackup(busy = !r.ready || _state.value.state != InstanceState.RUNNING || synchronized(lifecycle) { maintenance })
                     trim.tick(
                         _state.value.players,
                         busy = !r.ready || pregen?.working == true || synchronized(lifecycle) { maintenance },

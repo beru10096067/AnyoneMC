@@ -18,7 +18,13 @@ class BackupArchiveTest {
 
     private fun packTo(dir: File, roots: List<File>, name: String = "b.zip"): File {
         val out = File(dir, "backups/$name").apply { parentFile!!.mkdirs() }
-        return BackupArchive.publish(BackupArchive.pack(dir, roots, out), out)
+        // 差分で作り、書き出した zip で確かめる
+        val store = BackupStore(out.parentFile!!)
+        val snap = store.create(dir, roots, File(out.parentFile, "x.snap")).commit()
+        out.outputStream().use { store.exportZip(snap, it) }
+        snap.delete()
+        store.clean()
+        return out
     }
 
     @Test fun `world backup follows level-name and finds extra worlds`() {

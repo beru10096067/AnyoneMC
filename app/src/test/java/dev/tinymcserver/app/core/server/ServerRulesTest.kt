@@ -60,6 +60,10 @@ class ServerRulesTest {
             val on = "[12:00:00] [main/INFO] [STDOUT/]: [App] terrain: on,gpu,Mali-G925,1,20.0,"
             I18n.current = AppLanguage.JA
             assertEquals("[App] 地形の計算: 公式と一致したので、GPU (Mali-G925) で計算します", TuningLog.localize(on))
+            assertEquals("[App] 地形の計算: Mod（yungscavebiomes）が地形の形を変えるので、元の計算を使います",
+                TuningLog.localize("[App] terrain: mod,shape,com.yungnickyoung.minecraft.yungscavebiomes.mixin.frosted_caves.AquiferMixin"))
+            assertEquals("[App] 地形の計算: Mod（environmental, moonrise）に合わせて、地表と洞窟は元の順番で作ります",
+                TuningLog.localize("[App] terrain: mod,chain,com.teamabnormals.environmental.core.mixin.SurfaceSystemMixin ca.spottedleaf.moonrise.mixin.chunk_system.ChunkStatusMixin ca.spottedleaf.moonrise.mixin.chunk_system.ChunkStepMixin"))
             I18n.current = AppLanguage.EN
             assertEquals("[App] Terrain: matches the original, now using GPU (Mali-G925)", TuningLog.localize(on))
             assertEquals("[App] CPU core comparison  system default 5.0ms  fastest core 4.0ms  fast cores 4.5ms → fastest core",

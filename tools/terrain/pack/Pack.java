@@ -16,6 +16,14 @@ import org.objectweb.asm.commons.*;
 public final class Pack {
     static final String PKG = "net/minecraft/world/level/levelgen/", GEN = PKG + "NoiseBasedChunkGenerator", HOOK = PKG + "AnyoneTerrain";
     static final String[] INNER = {"$Walk$Foreign", "$Walk", ""};
+    /** Mod が手を入れていないかを見張る場所。「部分、クラス、メソッド名」で、名前が無ければ全部。1.20.4 までの ChunkStatus は、ラムダの名前から段階を見分けられないので全部見る */
+    static final String[][] WATCH = {
+        {"shape", GEN, "doFill|createNoiseChunk|createFluidPicker"}, {"shape", PKG + "NoiseChunk"}, {"shape", PKG + "Aquifer$NoiseBasedAquifer"}, {"shape", PKG + "OreVeinifier"},
+        {"beard", PKG + "Beardifier", "compute|fillArray"},
+        {"chain", GEN, "buildSurface|applyCarvers"}, {"chain", PKG + "SurfaceSystem"}, {"chain", PKG + "SurfaceRules$Context"},
+        {"chain", PKG + "carver/WorldCarver"}, {"chain", PKG + "carver/CaveWorldCarver"}, {"chain", PKG + "carver/CanyonWorldCarver"},
+        {"chain", "net/minecraft/world/level/chunk/ChunkStatus"}, {"chain", "net/minecraft/world/level/chunk/status/ChunkStatus"}, {"chain", "net/minecraft/world/level/chunk/status/ChunkStep"},
+        {"chain", "net/minecraft/world/level/chunk/status/ChunkStatusTasks", "generateNoise|generateSurface|generateCarvers"}};
     record Node(String sup, String[] itf, Map<String, Integer> members) { }
     /** 名前の置き換え表。クラスは内部名、メンバーは「クラス 名前+型」（フィールドは「クラス 名前」） */
     static final class Names { final Map<String, String> c = new HashMap<>(), m = new HashMap<>(); /** 難読化されているのに、行き先の表に無いもの */ final Set<String> lost = new HashSet<>(); }
@@ -75,7 +83,7 @@ public final class Pack {
                 kinds.put("intermediary", then(back, tiny(Files.readAllLines(in.resolve("intermediary.tiny")))));
                 if (Files.exists(in.resolve("srg.tsrg"))) kinds.put("srg", then(back, srg(Files.readAllLines(in.resolve("srg.tsrg")), moj)));
             }
-            StringBuilder targets = new StringBuilder();
+            StringBuilder targets = new StringBuilder(), watch = new StringBuilder();
             String exec = older(version, "1.21") ? "Ljava/util/concurrent/Executor;" : "", L = "Lnet/minecraft/world/level/";
             String CA = L + "chunk/ChunkAccess;", BL = L + "levelgen/blending/Blender;", SM = L + "StructureManager;", RS = L + "levelgen/RandomState;", CF = "Ljava/util/concurrent/CompletableFuture;";
             for (Map.Entry<String, Names> k : kinds.entrySet()) {
@@ -95,7 +103,19 @@ public final class Pack {
                         r.mapMethodName(GEN, "applyCarvers", carve) + r.mapMethodDesc(carve), r.mapMethodDesc("(" + CA + GS + ")Z")));
                 }
                 targets.append('\n');
+                for (String[] w : WATCH) if (ntree.containsKey(w[1])) {
+                    List<String> l = new ArrayList<>();
+                    for (String m : new TreeSet<>(ntree.get(w[1]).members.keySet())) {
+                        int q = m.indexOf('(');
+                        if (q < 0 || w.length > 2 && !m.substring(0, q).replaceAll("^lambda\\$|\\$\\d+$", "").matches(w[2])) continue;
+                        l.add((m.startsWith("<") ? m.substring(0, q) : k.getValue().m.getOrDefault(w[1] + " " + m, m.substring(0, q))) + r.mapMethodDesc(m.substring(q)));
+                    }
+                    if (l.isEmpty()) throw new IllegalStateException("見張るメソッドが無い: " + w[1]);
+                    String line = w[0] + " " + r.map(w[1]) + " " + String.join(" ", l) + "\n";
+                    if (watch.indexOf(line) < 0) watch.append(line);
+                }
             }
+            Files.writeString(out.resolve("watch.txt"), watch);
             Files.writeString(out.resolve("targets.txt"), targets);
             return String.join(" ", kinds.keySet());
         } finally { delete(api); delete(classes); }
@@ -112,7 +132,6 @@ public final class Pack {
         t.put("CARVEARG", old2 ? ", GenerationStep.Carving.AIR" : "");
         t.put("SETSTATUS", older(v, "1.21") ? "setStatus" : "setPersistedStatus");
         t.put("MINY", old2 ? "getMinBuildHeight" : "getMinY");
-        t.put("PIECES", older(v, "1.21.9") ? "Iterator" : "List");
         t.put("MARK", older(v, "26.2") ? "markPosForPostprocessing" : "markPosForPostProcessing");
         t.put("AQUIFERS", "isAquifersEnabled"); t.put("VEINS", "oreVeinsEnabled");
         String x = plain ? "x()" : "x", z = plain ? "z()" : "z";

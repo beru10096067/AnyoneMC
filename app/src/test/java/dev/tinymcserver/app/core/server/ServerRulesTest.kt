@@ -68,6 +68,8 @@ class ServerRulesTest {
             assertEquals("[App] Terrain: matches the original, now using GPU (Mali-G925)", TuningLog.localize(on))
             assertEquals("[App] CPU core comparison  system default 5.0ms  fastest core 4.0ms  fast cores 4.5ms → fastest core",
                 TuningLog.localize("[App] phone-agent: コアの比較  OS任せ 5.0ms  最速コア 4.0ms  速いコア群 4.5ms → 最速コア"))
+            assertEquals("[App] Nobody is playing, so unused memory was returned to the phone: 2111 → 649 MB",
+                TuningLog.localize("[App] phone-agent: メモリ返却 2111 649"))
             I18n.current = AppLanguage.ZH
             assertEquals("[App] 服务器可用的 CPU 核心： 4 5 6 → 4 5 6 7", TuningLog.localize("[App] 使えるコアを追加: 4 5 6 → 4 5 6 7"))
             assertEquals("[App] 核心构成：最快核心 1 个（性能 1024，其次 900）", TuningLog.localize("[App] phone-agent: コア構成 最速1個（性能 1024、次点 900）"))
@@ -106,10 +108,42 @@ class ServerRulesTest {
     }
 
     @Test fun `xms never exceeds xmx`() {
-        val args = LaunchArgs.build(
-            File("/jre"), InstanceConfig("a", xmsMb = 4096, xmxMb = 2048), tmp.root, File("server.jar"),
+        fun args(java: Int, xmx: Int) = LaunchArgs.build(
+            File("/jre"), InstanceConfig("a", jreMajor = java, xmsMb = 4096, xmxMb = xmx), tmp.root, File("server.jar"),
         )
-        assertTrue("-Xms2048M" in args && "-Xmx2048M" in args)
+        assertTrue(args(8, 2048).containsAll(listOf("-Xms2048M", "-Xmx2048M")))
+        assertTrue(args(21, 2048).containsAll(listOf("-XX:InitialHeapSize=2048M", "-XX:MinHeapSize=256M", "-Xmx2048M")))
+        assertTrue("-XX:MinHeapSize=128M" in args(17, 128))
+    }
+
+    @Test fun `使っていないメモリは、無人が続いたときだけ返す`() {
+        val f = MemoryTrim.file(tmp.root).apply { parentFile!!.mkdirs(); writeText("") }
+        val t = MemoryTrim(f)
+        t.reset()
+        assertFalse(f.exists())
+        var now = 1_000_000L
+        /** この時間だけ進め、頼みが出たら受け取る（部品の代わりに消す） */
+        fun after(ms: Long, players: Int = 0, busy: Boolean = false, used: Long = 2000): Boolean {
+            now += ms
+            t.tick(players, busy, used, now)
+            return f.delete()
+        }
+        assertFalse(after(0))
+        assertFalse(after(MemoryTrim.IDLE_MS - 1))
+        assertTrue(after(1))
+        // 返した直後の大きさを覚え、はっきり増えるまでは頼まない
+        assertFalse(after(MemoryTrim.SETTLE_MS, used = 600))
+        assertFalse(after(MemoryTrim.AGAIN_MS, used = 700))
+        assertTrue(after(5_000, used = 800))
+        // 人がいる間、地形を作っている間は頼まない
+        assertFalse(after(MemoryTrim.AGAIN_MS, players = 1))
+        assertFalse(after(MemoryTrim.AGAIN_MS, busy = true))
+        assertFalse(after(MemoryTrim.IDLE_MS))
+        assertTrue(after(MemoryTrim.IDLE_MS))
+        // 部品が受け取る前に人が来たら取りやめる
+        f.writeText("")
+        t.tick(1, false, 2000, now)
+        assertFalse(f.exists())
     }
 
     @Test fun `heap suggestion for common phones`() {

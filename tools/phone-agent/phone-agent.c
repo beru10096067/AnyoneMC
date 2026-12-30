@@ -9,8 +9,10 @@
  */
 #define _GNU_SOURCE
 #include "memo.h"
+#include "trim.h"
 #include "tuner.h"
 #include <jvmti.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,12 +87,19 @@ static void JNICALL on_init(jvmtiEnv *ti, JNIEnv *env, jthread thread) {
     if (memo_jar != NULL) memo_start(ti, env, memo_jar);
     (*ti)->SetEventNotificationMode(ti, JVMTI_ENABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, NULL);
     tuner_start();
+    JavaVM *vm;
+    if ((*env)->GetJavaVM(env, &vm) == JNI_OK) trim_start(vm, ti);
 }
 
 /* options は「同じ計算を省く」書き換えの jar。無ければ使わない。
  * 失敗しても JNI_OK を返す。エラーを返すと JVM が起動しない */
 JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM *vm, char *options, void *reserved) {
     (void) reserved;
+#ifdef __ANDROID__
+    /* Android 11 以降は malloc が返すアドレスの上位に印を付け、free で確かめる。Java 17 と 21 は印を落とすことがあり、
+     * そのとき強制終了される。この Java だけ印を止める（M_BIONIC_SET_HEAP_TAGGING_LEVEL, NONE。古い Android では何もしない） */
+    mallopt(-204, 0);
+#endif
     if (options != NULL && options[0] != 0) memo_jar = strdup(options);
     jvmtiEnv *ti;
     if ((*vm)->GetEnv(vm, (void **) &ti, JVMTI_VERSION_11) != JNI_OK) return JNI_OK;

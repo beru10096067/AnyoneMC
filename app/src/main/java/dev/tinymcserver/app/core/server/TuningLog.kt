@@ -9,6 +9,7 @@ object TuningLog {
     private val added = Regex("""\[App] 使えるコアを追加:(.*)""")
     private val cores = Regex("""\[App] phone-agent: コア構成 最速(\d+)個（性能 (\d+)、次点 (\d+)）""")
     private val compared = Regex("""\[App] phone-agent: コアの比較(.*) → (.+)""")
+    private val trimmed = Regex("""\[App] phone-agent: メモリ返却 (\d+) (\d+)""")
 
     /** 部品の行でなければそのまま返す。Forge はログの書式の後ろに付けるので、途中からでも見つける */
     fun localize(line: String): String {
@@ -19,6 +20,10 @@ object TuningLog {
         cores.find(line)?.let {
             val (n, best, second) = it.destructured
             return "[App] " + ja("コア構成: 最速${n}個（性能 $best、次点 $second）", "CPU layout: $n fastest core(s) (capacity $best, next $second)", "核心构成：最快核心 $n 个（性能 $best，其次 $second）")
+        }
+        trimmed.find(line)?.let {
+            val (before, after) = it.destructured
+            return "[App] " + ja("誰も遊んでいないので、使っていないメモリを端末へ返しました: $before → $after MB", "Nobody is playing, so unused memory was returned to the phone: $before → $after MB", "没有玩家在线，已将闲置内存归还手机：$before → $after MB")
         }
         compared.find(line)?.let {
             return "[App] " + ja("コアの比較", "CPU core comparison", "核心对比") + arms(it.groupValues[1]) + " → " + arms(it.groupValues[2])

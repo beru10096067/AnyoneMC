@@ -77,6 +77,10 @@ class PregenEngine(
     val saving: Boolean
         @Synchronized get() = phase == Phase.SAVING
 
+    /** 地形を作っている途中 */
+    val working: Boolean
+        @Synchronized get() = allowed && phase != Phase.FINISHED && phase != Phase.FAILED
+
     /** 没有等待服务端回复的命令 */
     internal val idle: Boolean
         @Synchronized get() = phase == Phase.NEW || phase == Phase.READY || phase == Phase.FINISHED || phase == Phase.FAILED

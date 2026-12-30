@@ -48,7 +48,8 @@ final class AnyoneTerrain {
     private static volatile boolean off = Boolean.getBoolean("anyone.terrain.off"), ready;
     private static volatile RandomState world;
     private static BlockState[] states;
-    private static Field pieces, junctions;
+    /** Beardifier のうち、構造物の一覧を持つフィールド。はじめの2つが公式、残りは Mod が足したもの */
+    private static List<Field> beards;
     /** 公式の overworld の設定をたどって作った値（versions.txt）。Forge は値の範囲の計算だけを変えるので、別の値も持つ */
     private static final String EXPECTED = " @EXPECTED@ ";
     private static final int GPU_OK = 1, CHAIN_OK = 2;
@@ -71,8 +72,8 @@ final class AnyoneTerrain {
         long[] seed = seed(r);
         String e = init(seed[0], seed[1]);
         if (e != null) { stop(e); return false; }
-        List<Field> it = fields(Beardifier.class, @PIECES@.class);
-        pieces = it.get(0); junctions = it.get(1);
+        beards = new ArrayList<>(fields(Beardifier.class, Iterable.class));
+        beards.addAll(fields(Beardifier.class, Iterator.class));
         BlockState air = Blocks.AIR.defaultBlockState(), water = Blocks.WATER.defaultBlockState(), lava = Blocks.LAVA.defaultBlockState();
         states = new BlockState[] {air, Blocks.STONE.defaultBlockState(), water, lava, Blocks.COPPER_ORE.defaultBlockState(), Blocks.RAW_COPPER_BLOCK.defaultBlockState(), Blocks.GRANITE.defaultBlockState(),
             Blocks.DEEPSLATE_IRON_ORE.defaultBlockState(), null, null, water, lava, Blocks.RAW_IRON_BLOCK.defaultBlockState(), Blocks.TUFF.defaultBlockState()};
@@ -86,7 +87,11 @@ final class AnyoneTerrain {
         for (Field f : owner.getDeclaredFields()) if (!Modifier.isStatic(f.getModifiers()) && type.isAssignableFrom(f.getType())) { f.setAccessible(true); l.add(f); }
         return l;
     }
-    private static boolean any(Object pieces) { return pieces instanceof Iterator<?> i ? i.hasNext() : !((java.util.Collection<?>) pieces).isEmpty(); }
+    /** 地形が構造物に合わせて変わる場所か。YUNG's API などの Mod は、公式とは別の一覧をここに足す */
+    private static boolean structured(Beardifier beard) throws Exception {
+        for (Field f : beards) { Object v = f.get(beard); if (v instanceof Iterator<?> i ? i.hasNext() : v instanceof Iterable<?> l && l.iterator().hasNext()) return true; }
+        return false;
+    }
     private static Object root(RandomState random) throws Exception { return fields(RandomState.class, PositionalRandomFactory.class).get(0).get(random); }
     private static long[] seed(XoroshiroRandomSource.XoroshiroPositionalRandomFactory r) throws Exception { List<Field> f = fields(XoroshiroRandomSource.XoroshiroPositionalRandomFactory.class, long.class); return new long[] {f.get(0).getLong(r), f.get(1).getLong(r)}; }
     private static boolean same(RandomState random) throws Exception {
@@ -105,15 +110,22 @@ final class AnyoneTerrain {
         if (known != null) return known;
         int r = 0;
         try {
+            // 見張るクラスを先に読み込ませて、Mod が手を入れていないかを Patcher に調べさせる
+            for (String n : System.getProperty("anyone.terrain.watch", "").split(",")) try { Class.forName(n, false, AnyoneTerrain.class.getClassLoader()); } catch (ClassNotFoundException | LinkageError e) { }
+            String shape = touched("shape"), chain = touched("chain");
+            // 一覧を足さずに計算だけを変える Mod は、使う場所を見分けられない
+            if (shape == null && fields(Beardifier.class, Iterable.class).size() + fields(Beardifier.class, Iterator.class).size() == 2) shape = touched("beard");
             if (generator.getClass() == NoiseBasedChunkGenerator.class && !modLoaded("c2me")) {
                 NoiseGeneratorSettings s = generator.generatorSettings().value();
                 if (generator.stable(NoiseGeneratorSettings.OVERWORLD)) {
+                    if (shape != null) say("mod,shape," + shape);
+                    if (CHAIN && chain != null) say("mod,chain," + chain);
                     long h = new Walk().hash(new Object[] {s.noiseSettings(), s.defaultBlock(), s.defaultFluid(), s.noiseRouter(), s.seaLevel(), s.@AQUIFERS@(), s.@VEINS@(), s.getRandomSource()});
                     if (TRUST) say("settings," + Long.toHexString(h));
-                    if (TRUST || EXPECTED.contains(" " + Long.toHexString(h) + " ")) r |= GPU_OK; else say("custom," + Long.toHexString(h));
+                    if (TRUST || EXPECTED.contains(" " + Long.toHexString(h) + " ")) { if (shape == null) r |= GPU_OK; } else say("custom," + Long.toHexString(h));
                 }
                 // Moonrise は段階の進め方が独自で、済ませた地表と洞窟をもう一度作ってしまう
-                if (CHAIN && !modLoaded("moonrise") && plain(generator, s)) r |= CHAIN_OK;
+                if (CHAIN && chain == null && !modLoaded("moonrise") && plain(generator, s)) r |= CHAIN_OK;
             }
         } catch (Throwable e) {
             say("custom," + e.toString().replace(',', ' '));
@@ -133,6 +145,8 @@ final class AnyoneTerrain {
         String n = c.getName();
         return n.indexOf('.') < 0 || n.startsWith("net.minecraft.");
     }
+    /** その部分に手を入れている Mod の部品の名前。無ければ null。Patcher が書く */
+    private static String touched(String part) { return System.getProperty("anyone.terrain.mod." + part); }
     private static boolean modLoaded(String id) {
         for (String[] api : new String[][] {{"net.fabricmc.loader.api.FabricLoader", "getInstance", "isModLoaded"}, {"net.minecraftforge.fml.ModList", "get", "isLoaded"}, {"net.neoforged.fml.ModList", "get", "isLoaded"}}) try {
             Class<?> c = Class.forName(api[0], false, AnyoneTerrain.class.getClassLoader());
@@ -179,7 +193,7 @@ final class AnyoneTerrain {
             if ((!ready || random != world) && !prepare(random)) return false;
             ChunkPos pos = chunk.getPos();
             Beardifier beard = Beardifier.forStructuresInChunk(structures, pos);
-            if (any(pieces.get(beard)) || any(junctions.get(beard))) { left.incrementAndGet(); return false; }
+            if (structured(beard)) { left.incrementAndGet(); return false; }
             byte[][] b = BUF.get();
             take(@POSX@, @POSZ@, b[0], b[1]);
             int n = used.incrementAndGet();

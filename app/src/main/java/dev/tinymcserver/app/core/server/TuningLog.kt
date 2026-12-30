@@ -39,8 +39,18 @@ object TuningLog {
             "count" -> ja("地形の計算: $by で ${f.getOrNull(6)} チャンク", "Terrain: ${f.getOrNull(6)} chunks with $by", "地形计算：$by 已计算 ${f.getOrNull(6)} 个区块")
             "diff" -> ja("地形の計算: 比べたチャンク（${f.getOrNull(2)}, ${f.getOrNull(3)}）で公式と ${f.getOrNull(1)} ブロック違い（許容範囲を超えたときだけ止めます）", "Terrain: ${f.getOrNull(1)} block(s) differ from the original in checked chunk (${f.getOrNull(2)}, ${f.getOrNull(3)}); it stops only beyond the limit", "地形计算：抽查区块（${f.getOrNull(2)}, ${f.getOrNull(3)}）与官方相差 ${f.getOrNull(1)} 个方块（仅超出允许范围时停用）")
             "custom" -> ja("地形の計算: 地形の設定が公式と違うので、元の計算を使います", "Terrain: this world uses custom terrain settings, so the original calculation is used", "地形计算：地形设置与官方不同，使用原来的计算")
+            "mod" -> {
+                val names = f.drop(2).joinToString(" ").split(' ').mapNotNull(::modName).distinct().joinToString(", ")
+                if (f.getOrNull(1) == "shape") ja("地形の計算: Mod（$names）が地形の形を変えるので、元の計算を使います", "Terrain: a mod ($names) changes the terrain shape, so the original calculation is used", "地形计算：模组（$names）会改变地形形状，使用原来的计算")
+                else ja("地形の計算: Mod（$names）に合わせて、地表と洞窟は元の順番で作ります", "Terrain: surface and caves are made in the original order for a mod ($names)", "地形计算：为配合模组（$names），地表和洞穴按原来的顺序生成")
+            }
             "off" -> ja("地形の計算: 元の計算に戻しました", "Terrain: switched back to the original calculation", "地形计算：已恢复为原来的计算") + "（${f.drop(1).joinToString(",")}）"
             else -> null
         }
     }
+
+    /** Mod の部品のクラス名から、Mod の名前にあたるところを取り出す。例: com.example.somemod.core.mixin.FooMixin → somemod */
+    private fun modName(mixin: String): String? = mixin.split('.').dropLast(1)
+        .let { p -> p.indexOfFirst { it == "mixin" || it == "mixins" }.let { if (it > 0) p.take(it) else p } }
+        .lastOrNull { it !in setOf("core", "common", "impl", "main", "fabric", "forge", "neoforge", "") }
 }

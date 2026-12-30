@@ -12,10 +12,12 @@ import dev.tinymcserver.app.core.model.ServerType
 import dev.tinymcserver.app.core.runtime.JreManager
 import dev.tinymcserver.app.core.storage.EulaManager
 import dev.tinymcserver.app.core.storage.InstanceStore
+import dev.tinymcserver.app.core.storage.OldLogs
 import dev.tinymcserver.app.core.storage.Paths
 import dev.tinymcserver.app.core.trigger.TriggerEngine
 import dev.tinymcserver.app.core.tunnel.Friends
 import dev.tinymcserver.app.core.storage.ServerProperties
+import dev.tinymcserver.app.core.storage.SharedFiles
 import dev.tinymcserver.app.core.util.DeviceHealthReader
 import dev.tinymcserver.app.core.util.ProcessUtil
 import kotlinx.coroutines.CancellationException
@@ -108,6 +110,8 @@ class RuntimeController(
     /** 前の自動バックアップの後に、誰かが遊んだか */
     @Volatile private var playedSinceBackup = false
     private var emptySince = 0L
+    /** 起動が終わるまで押さえている、本体の中身の共有場所 */
+    @Volatile private var shared: File? = null
     private var autoBackupAt = 0L
     private val trim by lazy { MemoryTrim(MemoryTrim.file(dir)) }
 
@@ -413,11 +417,14 @@ class RuntimeController(
             ServerProperties.applyConfig(propertiesFile, instance.config)
             File(dir, "tmp").mkdirs()
             trim.reset()
+            OldLogs.clean(dir)
+            val runDir = SharedFiles.claimRunDir(appCtx, jar)
+            shared = runDir
 
             // 服务端自带的 JNA 是 glibc 版，在 Android 上一定加载失败（找不到 libc.so.6）；
             // 换成 bionic 版后 oshi 才能正常初始化，控制台不再刷那串红字。
             // 1.16.5 以前のサーバーは oshi を使わず、同梱の JNA 4.x とも合わないため渡さない
-            val jnaDir = if (LegacyServer.applies(instance.config)) null else JnaCompat.prepare(appCtx.assets, dir)
+            val jnaDir = if (LegacyServer.applies(instance.config)) null else JnaCompat.prepare(appCtx.assets, dir, runDir)
             LegacyServer.prepare(instance.config, dir)
 
             _state.update {
@@ -431,12 +438,14 @@ class RuntimeController(
             appendLine(t("[App] 使用 JRE %s 启动：%s %s", major, instance.config.type.display, instance.config.mcVersion))
             if (jnaDir != null) appendLine(t("[App] 已为服务端启用 Android 版 JNA 原生库"))
 
-            val args = LaunchArgs.build(jreHome, instance.config, dir, jar, PhoneAgent.prepare(appCtx, instance.config, major, dir))
+            val args = LaunchArgs.build(jreHome, instance.config, dir, jar, PhoneAgent.prepare(appCtx, instance.config, major, dir) +
+                listOfNotNull(runDir?.let { "-DbundlerRepoDir=${it.absolutePath}" }))
             appendLine(t("[App] 启动参数: ") + args.drop(1).joinToString(" "))
             usesGpuTerrain = args.any { "libterrain.so=" in it && !it.endsWith(",cpu") }
             val pb = LaunchArgs.process(PhoneAgent.launcher(appCtx, major, dir) + args, jreHome, dir)
             val r = synchronized(lifecycle) {
                 if (userStop) {
+                    releaseShared()
                     _state.update { it.copy(state = InstanceState.STOPPED) }
                     return@withContext
                 }
@@ -447,6 +456,7 @@ class RuntimeController(
             }
             supervise(r)
         } catch (e: Exception) {
+            releaseShared()
             appendLine(t("[App] 启动失败：%s", e.message))
             synchronized(lifecycle) {
                 _state.update { it.copy(state = InstanceState.CRASHED) }
@@ -513,6 +523,7 @@ class RuntimeController(
         val code = r.process.waitFor()
         val uptime = System.currentTimeMillis() - r.startedAt
         r.exited.complete(Unit)
+        releaseShared()
         current = null
         runCatching { r.writer.close() }
         memJob?.cancel()
@@ -650,6 +661,7 @@ class RuntimeController(
             LogParser.isOom(line) -> appendLocal(t("检测到内存溢出(OOM)，建议提高 Xmx 或降低视距"))
             LogParser.isReady(line) -> {
                 r.ready = true
+                releaseShared()
                 // 启动阶段的固有告警此时统一收尾，只留一行提示
                 flushNoise()
                 appendLocal(t("服务端已就绪"))
@@ -712,6 +724,11 @@ class RuntimeController(
                 delay(10_000)
             }
         }
+    }
+
+    private fun releaseShared() {
+        shared?.let { SharedFiles.release(it) }
+        shared = null
     }
 
     private fun freeMb(): Long = dir.usableSpace / (1024 * 1024)

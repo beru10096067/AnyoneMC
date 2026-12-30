@@ -35,6 +35,10 @@ object DownloadNotifier {
     private val activeTasks = ConcurrentHashMap.newKeySet<Int>()
     private val lastTaskId = AtomicInteger(0)
 
+    /** 通知の更新の間隔と、最後に更新し終えた時刻 */
+    private const val POST_NANOS = 1_000_000_000L
+    private val postedAt = ConcurrentHashMap<Int, Long>()
+
     /** 开始一个任务，返回其 taskId（用于进度上报、取消判断与结束） */
     fun start(ctx: Context, title: String): Int {
         val taskId = counter.incrementAndGet()
@@ -61,12 +65,17 @@ object DownloadNotifier {
 
     fun progress(ctx: Context, taskId: Int, title: String, fraction: Float, text: String) {
         if (isCancelled(taskId) || !activeTasks.contains(taskId)) return
+        // 通知の更新は OS の返事を待つので、混んでいると1回に1秒近くかかる。間を空けないと受け取りや展開がその分遅くなる
+        val last = postedAt[taskId]
+        if (last != null && System.nanoTime() - last < POST_NANOS) return
         post(ctx, taskId, title, text, (fraction * 100).toInt().coerceIn(0, 100), false)
+        postedAt[taskId] = System.nanoTime()
     }
 
     /** 结束指定任务（成功 / 失败 / 取消都调用） */
     fun finish(ctx: Context, taskId: Int) {
         activeTasks.remove(taskId)
+        postedAt.remove(taskId)
         cancelledTasks.remove(taskId)
         runCatching { NotificationManagerCompat.from(ctx).cancel(taskId) }
     }
@@ -75,6 +84,7 @@ object DownloadNotifier {
     fun finishAll(ctx: Context) {
         activeTasks.forEach { id -> runCatching { NotificationManagerCompat.from(ctx).cancel(id) } }
         activeTasks.clear()
+        postedAt.clear()
         cancelledTasks.clear()
     }
 

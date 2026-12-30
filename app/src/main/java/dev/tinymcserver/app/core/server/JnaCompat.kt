@@ -36,8 +36,8 @@ object JnaCompat {
      * @return 原生库所在目录（可直接用作 `-Djna.boot.library.path`），null 表示本次不启用
      *         （服务端用的是不兼容的 JNA 版本，此时保持原样更安全）。
      */
-    fun prepare(assets: AssetManager, instanceDir: File): File? {
-        val detected = detectServerJna(File(instanceDir, "libraries"))
+    fun prepare(assets: AssetManager, instanceDir: File, runDir: File? = null): File? {
+        val detected = runDir?.let { detectServerJna(File(it, "libraries")) } ?: detectServerJna(File(instanceDir, "libraries"))
         if (detected != null) {
             val (major, minor) = detected
             // JNA 6.x 或比内置更新的次版本：不能拿 5.x 原生库顶替，否则会抛版本不兼容错误

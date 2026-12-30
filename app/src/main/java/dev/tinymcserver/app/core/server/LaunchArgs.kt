@@ -92,7 +92,16 @@ object LaunchArgs {
 
         args += java
         // Xms 大于 Xmx 时 JVM 会直接拒绝启动
-        args += "-Xms${minOf(cfg.xmsMb, cfg.xmxMb)}M"
+        val initial = minOf(cfg.xmsMb, cfg.xmxMb)
+        if (cfg.jreMajor >= 17) {
+            // -Xms は「これより縮めない」の意味も持つ。無人のときに返せるよう（MemoryTrim）、最初の大きさだけを指定する。
+            // 100 = 遊んでいる間は、今までどおり自分からは縮めない
+            args += "-XX:InitialHeapSize=${initial}M"
+            args += "-XX:MinHeapSize=${minOf(initial, 256)}M"
+            args += "-XX:MaxHeapFreeRatio=100"
+        } else {
+            args += "-Xms${initial}M"
+        }
         args += "-Xmx${cfg.xmxMb}M"
 
         // ---------- Android 平台适配 ----------

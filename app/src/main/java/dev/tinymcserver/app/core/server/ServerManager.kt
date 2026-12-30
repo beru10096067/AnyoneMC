@@ -101,6 +101,7 @@ class RuntimeController(
     private var memJob: Job? = null
     private var pregenJob: Job? = null
     @Volatile private var pregen: PregenEngine? = null
+    private val trim by lazy { MemoryTrim(MemoryTrim.file(dir)) }
 
     private val writeLock = Any()
     /** 命令按提交顺序逐条写入 */
@@ -388,6 +389,7 @@ class RuntimeController(
             }
             ServerProperties.applyConfig(propertiesFile, instance.config)
             File(dir, "tmp").mkdirs()
+            trim.reset()
 
             // 服务端自带的 JNA 是 glibc 版，在 Android 上一定加载失败（找不到 libc.so.6）；
             // 换成 bionic 版后 oshi 才能正常初始化，控制台不再刷那串红字。
@@ -472,7 +474,7 @@ class RuntimeController(
 
             runCatching { Friends.tunnel.onServerStarted(instance.id, instance.config.port) }
 
-            startMemorySampler()
+            startMemorySampler(r)
 
             val reader = r.process.inputStream.bufferedReader(Charsets.UTF_8)
             while (true) {
@@ -700,7 +702,7 @@ class RuntimeController(
         _state.update { it.copy(pregen = engine.status) }
     }
 
-    private fun startMemorySampler() {
+    private fun startMemorySampler(r: Run) {
         memJob?.cancel()
         memJob = scope.launch {
             while (true) {
@@ -710,6 +712,11 @@ class RuntimeController(
                     _state.update {
                         it.copy(pid = pid, memoryUsedMb = used, memoryMaxMb = instance.config.xmxMb.toLong())
                     }
+                    trim.tick(
+                        _state.value.players,
+                        busy = !r.ready || pregen?.working == true || synchronized(lifecycle) { maintenance },
+                        usedMb = used,
+                    )
                 } else {
                     _state.update { it.copy(memoryMaxMb = instance.config.xmxMb.toLong()) }
                 }

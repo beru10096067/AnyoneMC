@@ -4,7 +4,8 @@ import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import dev.tinymcserver.app.core.i18n.t
 import dev.tinymcserver.app.core.util.replaceTo
@@ -17,6 +18,9 @@ object Http {
         .writeTimeout(180, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
+
+    /** 大きいファイル用。電波が切れたことに早く気づけるよう、待つ時間を短くする */
+    private val downloads: OkHttpClient by lazy { client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build() }
 
     /** PaperMC 等平台要求 API 客户端提供可识别的 User-Agent。 */
     private const val UA = "AnyoneMC/1.0 (+https://github.com/beru10096067/AnyoneMC)"
@@ -89,6 +93,7 @@ object Http {
     /**
      * 下载到文件：先写到同目录的 `.part`，长度与 [verify] 都通过后才替换 [dest]。
      * 任何一步失败或取消都只删除 `.part`，已有的 [dest] 原样保留。
+     * 途中で切れたときは、続きから取り直す。配布元のファイルが変わっていれば最初から。
      * @param isCancelled 每读一块前轮询；返回 true 则抛 CancellationException 终止。
      * @param expectedSize 期望字节数（>0 时校验）。
      * @param verify 对下载完的临时文件做额外校验，不通过时抛异常。
@@ -102,25 +107,24 @@ object Http {
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ) {
         val part = File(dest.parentFile, "${dest.name}.part")
-        val req = Request.Builder().url(url).header("User-Agent", UA).build()
+        val state = Resume()
+        var failures = 0
+        var retries = 0
         try {
-            client.newCall(req).execute().use { r ->
-                if (!r.isSuccessful) throw RuntimeException("HTTP ${r.code} @ $url")
-                val body = r.body ?: throw RuntimeException("empty body @ $url")
-                val total = body.contentLength()
-                dest.parentFile?.mkdirs()
-                body.byteStream().use { ins ->
-                    FileOutputStream(part).use { outs ->
-                        val buf = ByteArray(128 * 1024)
-                        var read = 0L
-                        while (true) {
-                            if (isCancelled()) throw CancellationException(t("下载已取消"))
-                            val n = ins.read(buf)
-                            if (n < 0) break
-                            outs.write(buf, 0, n)
-                            read += n
-                            onProgress(read, total)
-                        }
+            while (true) {
+                val before = state.have
+                try {
+                    downloadOnce(url, part, state, isCancelled, onProgress)
+                    break
+                } catch (e: IOException) {
+                    // 少しでも進んだら数え直す。最初からつながらないときは、待たせずに伝える
+                    failures = if (state.have > before) 1 else failures + 1
+                    val limit = if (state.have > 0) 6 else 1
+                    if (failures > limit || ++retries > 50 || (part.parentFile?.usableSpace ?: 0L) < 1L shl 20) throw e
+                    val until = System.nanoTime() + minOf(1_000L shl (failures - 1), 15_000L) * 1_000_000
+                    while (System.nanoTime() < until) {
+                        if (isCancelled()) throw CancellationException(t("下载已取消"))
+                        Thread.sleep(100)
                     }
                 }
             }
@@ -132,6 +136,56 @@ object Http {
             part.replaceTo(dest)
         } finally {
             part.delete()
+        }
+    }
+
+    /** 進み具合を知らせる間隔 */
+    private const val PROGRESS_NANOS = 200_000_000L
+
+    /** 続きから取るための覚え書き */
+    private class Resume {
+        /** `.part` に書けた量 */
+        var have = 0L
+        /** 同じファイルかどうかの印（ETag か更新日時）。なければ続きからは取らない */
+        var tag: String? = null
+    }
+
+    private fun downloadOnce(
+        url: String, part: File, state: Resume, isCancelled: () -> Boolean, onProgress: (Long, Long) -> Unit,
+    ) {
+        val req = Request.Builder().url(url).header("User-Agent", UA)
+        val tag = state.tag
+        if (state.have > 0 && tag != null) req.header("Range", "bytes=${state.have}-").header("If-Range", tag)
+        downloads.newCall(req.build()).execute().use { r ->
+            val resumed = r.code == 206 && r.header("Content-Range").orEmpty().startsWith("bytes ${state.have}-")
+            if (!r.isSuccessful || (r.code == 206 && !resumed)) {
+                throw HttpException(r.code, false, "HTTP ${r.code} @ $url")
+            }
+            val body = r.body ?: throw RuntimeException("empty body @ $url")
+            if (!resumed) state.have = 0
+            state.tag = r.header("ETag")?.takeIf { !it.startsWith("W/") } ?: r.header("Last-Modified")
+            val total = body.contentLength().let { if (it < 0) it else it + state.have }
+            part.parentFile?.mkdirs()
+            body.byteStream().use { ins ->
+                RandomAccessFile(part, "rw").use { outs ->
+                    outs.setLength(state.have)
+                    outs.seek(state.have)
+                    val buf = ByteArray(128 * 1024)
+                    // 1回に読めるのは8KBほど。毎回知らせると、画面と通知の更新を待って受け取りが遅くなるので、間を空ける
+                    var shown = System.nanoTime() - PROGRESS_NANOS
+                    while (true) {
+                        if (isCancelled()) throw CancellationException(t("下载已取消"))
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        outs.write(buf, 0, n)
+                        state.have += n
+                        if (System.nanoTime() - shown >= PROGRESS_NANOS || state.have == total) {
+                            onProgress(state.have, total)
+                            shown = System.nanoTime()
+                        }
+                    }
+                }
+            }
         }
     }
 

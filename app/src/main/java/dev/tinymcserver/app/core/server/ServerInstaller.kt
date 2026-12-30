@@ -6,6 +6,7 @@ import dev.tinymcserver.app.core.model.ServerType
 import dev.tinymcserver.app.core.net.Http
 import dev.tinymcserver.app.core.storage.Paths
 import dev.tinymcserver.app.core.storage.Settings
+import dev.tinymcserver.app.core.storage.SharedFiles
 import dev.tinymcserver.app.core.util.HashUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,7 +31,22 @@ object ServerInstaller {
         onProgress(0f, t("解析下载地址…"))
         val info = ServerProvider.serverDownload(instance.config.type, instance.config.mcVersion)
         onProgress(0.02f, t("下载 %s %s", instance.config.type.display, instance.config.mcVersion))
-        fetch(info, jar, isCancelled, onProgress)
+        val shared = SharedFiles.jar(ctx, info.algorithm, info.checksum)
+        if (shared == null) {
+            fetch(info, jar, isCancelled, onProgress)
+        } else {
+            // 同じ本体を別のサーバーがもう使っていれば、ダウンロードしない
+            if (HashUtil.takeIf { shared.isFile }?.verify(shared, info.checksum, info.algorithm) != true) {
+                fetch(info, shared, isCancelled, onProgress)
+            }
+            shared.setLastModified(System.currentTimeMillis())
+            SharedFiles.link(shared, jar)
+            if (instance.config.type == ServerType.VANILLA) {
+                // 前の版のアプリが、このサーバーのフォルダに取り出した分。今後は共有の場所を使う
+                listOf("versions", "libraries").forEach { File(dir, it).deleteRecursively() }
+            }
+        }
+        SharedFiles.clean(ctx)
         if (instance.config.type == ServerType.PAPER && instance.config.mcVersion in PAPER_DEAD_LINK) {
             val original = File(dir, "cache/mojang_${instance.config.mcVersion}.jar")
             original.parentFile?.mkdirs()

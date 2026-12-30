@@ -21,6 +21,7 @@ import dev.tinymcserver.app.core.storage.EulaManager
 import dev.tinymcserver.app.core.storage.InstanceStore
 import dev.tinymcserver.app.core.storage.Paths
 import dev.tinymcserver.app.core.storage.ServerProperties
+import dev.tinymcserver.app.core.storage.SharedFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +70,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 ServerManager.forget(id)
                 Paths.instanceDir(ctx, id).deleteRecursively()
+                SharedFiles.clean(ctx)
             }
             toast(t("已删除实例"))
         }

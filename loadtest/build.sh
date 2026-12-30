@@ -15,7 +15,7 @@ cp "$W/terrain-out/libterrain.so" "$W/out/lib/arm64-v8a/"; cp "$W/terrain-out/te
 "$CC"/aarch64-linux-android26-clang++ -O3 -ffp-contract=off -std=c++17 -static-libstdc++ -Wl,-z,max-page-size=16384 -s -pie -fPIE -I"$W/terrain/gen" -I../tools/terrain/native native/bench.cpp -ldl -o "$W/out/lib/arm64-v8a/libbench_exec.so"
 # 本体と同じJavaと、待機中のCPUを減らす部品
 cp ../app/src/main/assets/agent/libphone-agent.so "$W/out/lib/arm64-v8a/"
-cp ../app/src/main/assets/jre/jre17/universal.tar.xz "$W/out/assets/jre17.tar.xz"
+cp ../jre/java-1/jre17.tar.xz "$W/out/assets/jre17.tar.xz"
 "$BT/aapt2" compile --dir res -o "$W/out/res.zip"; "$BT/aapt2" link -I "$AJ" --manifest AndroidManifest.xml -A "$W/out/assets" -0 xz -o "$W/out/u.apk" "$W/out/res.zip"
 javac -nowarn -Xlint:-options -source 11 -target 11 -cp "$AJ:$W/xz.jar" -d "$W/out/cls" $(find src -name '*.java')
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$AJ" --output "$W/out" $(find "$W/out/cls" -name '*.class') "$W/xz.jar"

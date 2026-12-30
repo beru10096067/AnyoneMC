@@ -1,45 +1,65 @@
 package dev.tinymcserver.app.core.runtime
 
 import android.content.Context
-import android.content.res.AssetManager
 import android.system.Os
+import dev.tinymcserver.app.core.net.Http
+import dev.tinymcserver.app.core.server.ServerInstaller
 import dev.tinymcserver.app.core.storage.Paths
+import dev.tinymcserver.app.core.util.HashUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.tukaani.xz.XZInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.InputStream
 import dev.tinymcserver.app.core.i18n.t
 
 /**
- * 从 APK assets 中解压内置 JRE 到私有目录。
- * assets 结构：jre/jre{major}/{universal.tar.xz, bin-arm64.tar.xz}
- * 两个归档叠加合并即为完整的 JRE Home。
+ * サーバーを動かす Java（JRE）。APK には入れず、使う版だけを GitHub から取ってアプリ専用の場所に展開する。
+ * 書庫はリポジトリの jre/ にある。
  */
 object JreManager {
 
-    /** 内置 JRE 大版本。8 用于 MC 1.16.5 及更早（来源与制作方法见 tools/jre8） */
-    val BUNDLED = listOf(8, 17, 21, 25)
+    /** 配っている書庫。大きさと SHA-256 が合わないものは使わない */
+    internal class Archive(val major: Int, val size: Long, val sha256: String) {
+        val name get() = "jre$major.tar.xz"
+    }
+
+    /** Releases のタグ名で、jre/ の下のフォルダ名でもある。公開済みの中身は変えず、作り直したら番号を上げる */
+    internal const val SET = "java-1"
+
+    internal val ARCHIVES = listOf(
+        Archive(8, 22997040, "63d81286a1cbf26819870d7f86c3fc2328713a92de4b7a2c553dec6a8313a0b0"),
+        Archive(17, 24084940, "65723a5d8d3cd39d6139d916b9623f499f97e02b21202e02341dd997d9592953"),
+        Archive(21, 26676244, "25b236c767378df0d75053b7bfd86e796b21a034b0978d927edc8abd1410677f"),
+        Archive(25, 27205720, "426ae24a12894530336da6c4e37cd6ea6e70e95cc96fa9707ca8571d6e035097"),
+    )
+
+    /** 使える Java の版。8 は 1.16.5 以前用（tools/jre8）、17 / 21 / 25 の作り方は tools/jre */
+    val MAJORS = ARCHIVES.map { it.major }
 
     /** 0755 */
     private const val MODE_EXEC = 493
 
-    private fun assetPath(major: Int, part: String) = "jre/jre$major/$part"
+    private const val REPO = "beru10096067/AnyoneMC"
 
-    /** 注意：AssetManager.list() 只能列举目录，对文件会返回空；这里用 open() 判断文件是否存在 */
-    fun assetFileExists(ctx: Context, path: String): Boolean = runCatching {
-        ctx.assets.open(path, AssetManager.ACCESS_STREAMING).close()
-        true
-    }.getOrDefault(false)
+    /** Releases から取れないときは、リポジトリに置いた同じファイルから取る */
+    private fun urls(a: Archive) = listOf(
+        "https://github.com/$REPO/releases/download/$SET/${a.name}",
+        "https://raw.githubusercontent.com/$REPO/main/jre/$SET/${a.name}",
+    )
 
-    /** 实际随 APK 打包、可用的 JRE 列表 */
-    fun bundledMajors(ctx: Context): List<Int> = BUNDLED.filter { major ->
-        assetFileExists(ctx, assetPath(major, "universal.tar.xz")) ||
-            assetFileExists(ctx, assetPath(major, "bin-arm64.tar.xz"))
-    }
+    /** 同じ Java を同時に2回入れない */
+    private val installing = Mutex()
+
+    /** ダウンロードする大きさ（MB） */
+    fun downloadMb(major: Int): Long = (ARCHIVES.firstOrNull { it.major == major }?.size ?: 0L) / 1_000_000
 
     fun isInstalled(ctx: Context, major: Int): Boolean = Paths.jreJava(ctx, major).exists()
 
@@ -76,51 +96,100 @@ object JreManager {
     }
 
     /**
-     * 解压安装。onProgress(阶段名, 已完成归档数, 总归档数)
+     * ダウンロードして展開する。入っていれば何もしない。
+     * @param again 入っていても入れ直す。新しい方が用意できるまで、今のものは消さない
      */
     suspend fun install(
         ctx: Context,
         major: Int,
-        onProgress: (String, Int, Int) -> Unit = { _, _, _ -> },
+        again: Boolean = false,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (Float, String) -> Unit = { _, _ -> },
     ) = withContext(Dispatchers.IO) {
-        val home = Paths.jreHome(ctx, major)
-        if (Paths.jreJava(ctx, major).exists()) return@withContext
-
-        val parts = listOf("universal.tar.xz", "bin-arm64.tar.xz")
-            .filter { assetFileExists(ctx, assetPath(major, it)) }
-        if (parts.isEmpty()) throw RuntimeException(t("assets 中缺少 JRE %s 归档", major))
-
-        // 先解压到临时目录，成功后替换，避免半成品被误判为已安装
-        val staging = File(ctx.cacheDir, "jre_install_$major")
-        staging.deleteRecursively()
-        staging.mkdirs()
-        try {
-            parts.forEachIndexed { idx, part ->
-                onProgress(part, idx, parts.size)
-                ctx.assets.open(assetPath(major, part), AssetManager.ACCESS_STREAMING).use { ins ->
-                    extractTarXz(ins, staging)
+        installing.withLock {
+            if (!again && isInstalled(ctx, major)) return@withLock
+            val archive = ARCHIVES.firstOrNull { it.major == major }
+                ?: throw RuntimeException(t("没有 JRE %s", major))
+            val file = File(ctx.cacheDir, archive.name)
+            val staging = File(ctx.cacheDir, "jre_install_$major")
+            staging.deleteRecursively()
+            staging.mkdirs()
+            try {
+                download(archive, file, isCancelled, onProgress)
+                extract(file, staging, isCancelled) { p -> onProgress(0.7f + p * 0.3f, t("解压 JRE %s…", major)) }
+                val home = Paths.jreHome(ctx, major)
+                home.deleteRecursively()
+                home.parentFile?.mkdirs()
+                if (!staging.renameTo(home)) {
+                    try {
+                        staging.copyRecursively(home, overwrite = true)
+                    } catch (e: Exception) {
+                        home.deleteRecursively()
+                        throw e
+                    }
                 }
-            }
-            // 移动到最终目录
-            home.deleteRecursively()
-            home.parentFile?.mkdirs()
-            if (!staging.renameTo(home)) {
-                staging.copyRecursively(home, overwrite = true)
+                // copyRecursively は実行の許可を引き継がないので、最後の場所で付ける
+                chmodAll(home)
+            } finally {
+                file.delete()
                 staging.deleteRecursively()
             }
-            // 关键：在最终目录上设置可执行权限（copyRecursively 会丢失执行位）
-            chmodAll(home)
-            File(Paths.jreRoot(ctx), "jre$major.version").writeText(major.toString())
-            onProgress("done", parts.size, parts.size)
-        } catch (e: Exception) {
-            staging.deleteRecursively()
-            home.deleteRecursively()
-            throw e
         }
     }
 
-    suspend fun uninstall(ctx: Context, major: Int) = withContext(Dispatchers.IO) {
-        Paths.jreHome(ctx, major).deleteRecursively()
+    private fun download(
+        a: Archive,
+        dest: File,
+        isCancelled: () -> Boolean,
+        onProgress: (Float, String) -> Unit,
+    ) {
+        var last: Exception? = null
+        for (url in urls(a)) {
+            var shown = -PROGRESS_STEP
+            try {
+                return Http.download(
+                    ServerInstaller.withMirror(url), dest, isCancelled, expectedSize = a.size,
+                    verify = {
+                        if (HashUtil.verify(it, a.sha256, "SHA-256") != true) {
+                            throw RuntimeException(t("JRE %s 文件校验失败，已删除，请重试", a.major))
+                        }
+                    },
+                ) { read, _ ->
+                    if (read - shown >= PROGRESS_STEP) {
+                        shown = read
+                        onProgress(
+                            read.toFloat() / a.size * 0.7f,
+                            t("下载 JRE %s：%sMB / %s", a.major, read / 1_000_000, "${a.size / 1_000_000}MB"),
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last!!
+    }
+
+    private const val PROGRESS_STEP = 500_000L
+
+    /** 展開する。onProgress は読み終えた割合 */
+    internal fun extract(file: File, dest: File, isCancelled: () -> Boolean, onProgress: (Float) -> Unit) {
+        val size = file.length().coerceAtLeast(1)
+        val counted = object : FilterInputStream(file.inputStream()) {
+            var done = 0L
+            var shown = 0L
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also {
+                if (isCancelled()) throw CancellationException(t("下载已取消"))
+                if (it > 0) done += it
+                if (done - shown >= PROGRESS_STEP) {
+                    shown = done
+                    onProgress(done.toFloat() / size)
+                }
+            }
+        }
+        extractTarXz(counted, dest)
     }
 
     /** 给 bin/ 下所有文件与关键本地工具设置 0755（用 Os.chmod，比 File.setExecutable 可靠） */

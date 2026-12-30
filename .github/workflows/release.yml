@@ -114,6 +114,21 @@ jobs:
           "$tools/aapt2" dump badging "$RUNNER_TEMP/$APK" > /tmp/badging
           grep -F "versionName='$VERSION'" /tmp/badging
 
+      - name: アプリが取りに来る Java を置く
+        if: steps.plan.outputs.go == 'true'
+        env:
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          tag=$(sed -n 's/.*const val SET = "\(.*\)"/\1/p' app/src/main/java/dev/tinymcserver/app/core/runtime/JreManager.kt)
+          [ -d "jre/$tag" ] || { echo "::error::jre/$tag がありません"; exit 1; }
+          if gh release view "$tag" >/dev/null 2>/tmp/err; then
+            exit 0
+          fi
+          grep -qi 'not found' /tmp/err || { cat /tmp/err; exit 1; }
+          gh release create "$tag" "jre/$tag"/*.tar.xz --target "$SHA" --prerelease --title "⚙️部品 $tag" \
+            --notes "アプリが自動で取りに来る Java です。自分でダウンロードする必要はありません。アプリ本体は「実験版」か「安定版」と書かれた方です。"
+
       - name: Releases に公開
         if: steps.plan.outputs.go == 'true'
         env:

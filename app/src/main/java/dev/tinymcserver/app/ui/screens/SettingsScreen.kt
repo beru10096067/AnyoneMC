@@ -68,8 +68,8 @@ fun SettingsScreen(vm: AppViewModel, nav: NavController) {
             .getOrNull() ?: "?"
     }
     val jreSummary = remember {
-        val installed = JreManager.BUNDLED.filter { JreManager.isInstalled(ctx, it) }
-        if (installed.isEmpty()) t("未解压")
+        val installed = JreManager.MAJORS.filter { JreManager.isInstalled(ctx, it) }
+        if (installed.isEmpty()) t("未安装")
         else t("已安装：%s", installed.joinToString(" / ") { "JRE $it" })
     }
 

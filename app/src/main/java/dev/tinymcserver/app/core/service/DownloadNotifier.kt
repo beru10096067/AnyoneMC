@@ -119,7 +119,7 @@ object DownloadNotifier {
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 nm.createNotificationChannel(
                     NotificationChannel(CHANNEL_ID, t("下载进度"), NotificationManager.IMPORTANCE_LOW)
-                        .apply { description = t("服务端 / 插件的下载与 JRE 解压进度") },
+                        .apply { description = t("服务端 / 插件 / JRE 的下载进度") },
                 )
             }
         }

@@ -51,12 +51,9 @@ fun AboutScreen(nav: NavController) {
         pi?.let { if (android.os.Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() }
             ?: 0L
     }
-    val bundled = remember {
-        JreManager.bundledMajors(ctx).joinToString(" / ") { "JRE $it" }.ifBlank { t("（无）") }
-    }
     val installed = remember {
-        JreManager.BUNDLED.filter { JreManager.isInstalled(ctx, it) }
-            .joinToString(" / ") { "JRE $it" }.ifBlank { t("（尚未解压）") }
+        JreManager.MAJORS.filter { JreManager.isInstalled(ctx, it) }
+            .joinToString(" / ") { "JRE $it" }.ifBlank { t("（尚未安装）") }
     }
 
     Scaffold(
@@ -98,10 +95,10 @@ fun AboutScreen(nav: NavController) {
             Bullet(t("前台服务 + WakeLock/WifiLock 保活，通知栏显示运行状态。"))
 
             Section(t("运行原理"))
-            Bullet(t("内置 Android(bionic) 版 OpenJDK，首次使用时从 APK 解压到应用私有目录。"))
+            Bullet(t("使用 Android(bionic) 版 OpenJDK，需要时下载到应用私有目录。"))
             Bullet(t("通过 ProcessBuilder 以 headless 方式执行「java -jar server.jar nogui」。"))
-            Bullet(t("JRE 8/17/21/25 按 MC 版本自动匹配；本版本内置：%s。", bundled))
-            Bullet(t("已解压：%s。", installed))
+            Bullet(t("JRE 8/17/21/25 按 MC 版本自动匹配，需要时自动下载。"))
+            Bullet(t("已安装：%s。", installed))
 
             Section(t("版本与 JRE 对应"))
             Bullet(t("MC 26.x 及以后 → JRE 25"))

@@ -30,17 +30,18 @@ android {
         applicationId = "io.github.beru10096067.anyonemc"
         minSdk = 26
         // 关键：Android 10+ 中 targetSdk>=29 的应用被禁止 exec 私有目录内的文件（W^X）。
-        // 内置 JRE 必须从私有目录执行 java，因此保持 targetSdk=28 走兼容域（Termux 同款方案）。
+        // JRE 必须从私有目录执行 java，因此保持 targetSdk=28 走兼容域（Termux 同款方案）。
         targetSdk = 28
-        versionCode = 12
-        versionName = "1.0.0-beta12"
+        versionCode = 13
+        versionName = "1.0.0-beta13"
         vectorDrawables { useSupportLibrary = true }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // 使っていないコードと画像を外す。名前は変えないので、落ちたときの記録はそのまま読める
+            isMinifyEnabled = true
+            isShrinkResources = true
             // 没有配置密钥时退回调试签名，保证 clone 下来就能构建
             signingConfig = signingConfigs.getByName(
                 if (keystoreProps.getProperty("RELEASE_STORE_FILE") != null) "release" else "debug"
@@ -62,8 +63,7 @@ android {
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
 
     androidResources {
-        // JRE 归档保持未压缩，运行时可按需流式解压
-        noCompress += listOf("xz", "jar", "zip")
+        noCompress += listOf("jar", "zip")
     }
 
     packaging {

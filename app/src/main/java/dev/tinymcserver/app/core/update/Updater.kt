@@ -135,7 +135,7 @@ object Updater {
         )
     }.isSuccess
 
-    /** 入れ終わった版の APK を消す（1つ約115MBあるため） */
+    /** 入れ終わった版の APK を消す（残すと場所を取るため） */
     fun removeOldFiles(ctx: Context, currentVersion: String) {
         synchronized(lock) {
             if (_state.value !is State.Idle) return

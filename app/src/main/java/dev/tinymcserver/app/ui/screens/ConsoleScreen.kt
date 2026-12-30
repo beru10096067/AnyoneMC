@@ -77,6 +77,7 @@ import dev.tinymcserver.app.core.model.InstanceState
 import dev.tinymcserver.app.core.model.label
 import dev.tinymcserver.app.core.model.JitPreset
 import dev.tinymcserver.app.core.net.NetUtil
+import dev.tinymcserver.app.core.runtime.JreManager
 import dev.tinymcserver.app.core.runtime.JreSelfTest
 import dev.tinymcserver.app.core.server.LaunchArgs
 import dev.tinymcserver.app.core.server.LogParser
@@ -263,7 +264,7 @@ fun ConsoleScreen(vm: AppViewModel, nav: NavController, id: String) {
                         ReadyRow(
                             ok = jreReady,
                             text = if (jreReady) t("JRE %s 已就绪", inst.config.jreMajor)
-                            else t("JRE %s 未解压", inst.config.jreMajor),
+                            else t("JRE %s 未安装（下载约 %sMB）", inst.config.jreMajor, JreManager.downloadMb(inst.config.jreMajor)),
                             action = t("安装 JRE"),
                             onClick = { vm.installJre(inst.config.jreMajor) { tick++ } },
                         )

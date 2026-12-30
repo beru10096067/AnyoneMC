@@ -22,11 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import dev.tinymcserver.app.core.i18n.t
@@ -34,14 +32,11 @@ import dev.tinymcserver.app.core.runtime.JreManager
 import dev.tinymcserver.app.ui.AppViewModel
 import dev.tinymcserver.app.ui.components.FieldCard
 import dev.tinymcserver.app.ui.components.SectionTitle
-import kotlinx.coroutines.launch
 
-/** JRE 管理：内置运行时的安装 / 重装。 */
+/** JRE 管理：运行时的下载安装 / 重装。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JreManageScreen(vm: AppViewModel, nav: NavController) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var refreshFlag by remember { mutableIntStateOf(0) }
 
     Scaffold(
@@ -60,18 +55,14 @@ fun JreManageScreen(vm: AppViewModel, nav: NavController) {
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp),
         ) {
-            SectionTitle(t("内置运行时"))
+            SectionTitle(t("Java 运行时"))
             FieldCard {
                 Text(
-                    t("内置 JRE 打包在 APK 中，首次使用解压到私有目录。"),
+                    t("创建服务器时会自动下载需要的 JRE（每个版本约 23–27MB，只下载一次）。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                val bundled = vm.bundledJres()
-                if (bundled.isEmpty()) {
-                    Text(t("未检测到内置 JRE 归档。"), color = MaterialTheme.colorScheme.error)
-                }
-                bundled.forEach { major ->
+                JreManager.MAJORS.forEach { major ->
                     val installed = vm.jreInstalled(major)
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -83,21 +74,18 @@ fun JreManageScreen(vm: AppViewModel, nav: NavController) {
                                 if (installed)
                                     t("已安装 · %s · ", vm.jreVersionLabel(major)) +
                                         "${"%.0f".format(vm.jreSize(major) / 1048576.0)} MB"
-                                else t("未解压"),
+                                else t("未安装") + " · ${JreManager.downloadMb(major)} MB",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         if (installed) {
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    JreManager.uninstall(ctx, major)
-                                    refreshFlag++
-                                }
-                            }) { Text(t("重装")) }
+                            OutlinedButton(onClick = { vm.installJre(major, again = true) { refreshFlag++ } }) {
+                                Text(t("重装"))
+                            }
                         } else {
                             Button(onClick = { vm.installJre(major) { refreshFlag++ } }) {
-                                Text(t("解压安装"))
+                                Text(t("下载安装"))
                             }
                         }
                     }

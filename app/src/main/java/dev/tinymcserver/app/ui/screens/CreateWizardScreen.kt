@@ -393,7 +393,7 @@ fun CreateWizardScreen(vm: AppViewModel, nav: NavController, editId: String?) {
                         )
                         vm.createInstance(inst, acceptEula = true)
                         pendingIcon?.let { ServerIcon.install(it, Paths.instanceDir(ctx, inst.id)) }
-                        // 创建即下载：先解压匹配的 JRE，再从官方源下载服务端 jar
+                        // 创建即下载：先下载匹配的 JRE，再从官方源下载服务端 jar
                         vm.prepareInstance(inst) { ok ->
                             vm.toast(
                                 if (ok) t("创建完成，可以启动了")

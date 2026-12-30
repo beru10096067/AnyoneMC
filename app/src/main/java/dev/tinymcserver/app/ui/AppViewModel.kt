@@ -209,36 +209,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun installJre(major: Int, onDone: (Boolean) -> Unit = {}) {
+    fun installJre(major: Int, again: Boolean = false, onDone: (Boolean) -> Unit = {}) {
+        val title = "JRE $major"
         viewModelScope.launch {
+            val taskId = DownloadNotifier.start(ctx, title)
+            _progress.value = (0f to t("准备中…"))
             try {
-                JreManager.install(ctx, major) { part, idx, total ->
-                    _progress.value = ((idx.toFloat() / total) to t("解压 %s", part))
+                JreManager.install(ctx, major, again, { DownloadNotifier.isCancelled(taskId) }) { p, s ->
+                    _progress.value = (p to s)
+                    DownloadNotifier.progress(ctx, taskId, title, p, s)
                 }
                 _progress.value = null
+                DownloadNotifier.finish(ctx, taskId)
                 toast(t("JRE %s 安装完成", major))
                 onDone(true)
+            } catch (e: CancellationException) {
+                _progress.value = null
+                DownloadNotifier.finish(ctx, taskId)
+                toast(t("已取消下载"))
+                onDone(false)
             } catch (e: Exception) {
                 _progress.value = null
+                DownloadNotifier.finish(ctx, taskId)
                 toast(t("JRE 安装失败：%s", e.message))
                 onDone(false)
             }
         }
     }
 
-    /** 一键准备：先解压匹配的 JRE，再从官方源下载服务端 jar */
+    /** 一键准备：先下载匹配的 JRE，再从官方源下载服务端 jar */
     fun prepareInstance(inst: ServerInstance, onDone: (Boolean) -> Unit = {}) {
         val title = t("准备 %s", inst.config.name)
         viewModelScope.launch {
             val taskId = DownloadNotifier.start(ctx, title)
             try {
-                if (!JreManager.isInstalled(ctx, inst.config.jreMajor)) {
-                    _progress.value = (0f to t("解压 JRE %s…", inst.config.jreMajor))
-                    DownloadNotifier.progress(ctx, taskId, title, 0f, t("解压 JRE %s…", inst.config.jreMajor))
-                    JreManager.install(ctx, inst.config.jreMajor) { part, idx, total ->
-                        _progress.value = ((idx.toFloat() / total) to t("解压 %s", part))
-                        DownloadNotifier.progress(ctx, taskId, title, idx.toFloat() / total, t("解压 %s", part))
-                    }
+                JreManager.install(
+                    ctx, inst.config.jreMajor, isCancelled = { DownloadNotifier.isCancelled(taskId) },
+                ) { p, s ->
+                    _progress.value = (p to s)
+                    DownloadNotifier.progress(ctx, taskId, title, p, s)
                 }
                 _progress.value = (0.02f to t("解析下载地址…"))
                 ServerInstaller.install(ctx, inst, isCancelled = { DownloadNotifier.isCancelled(taskId) }) { p, s ->
@@ -389,8 +398,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun bundledJres(): List<Int> = JreManager.bundledMajors(ctx)
-    fun installedJres(): List<Int> = JreManager.BUNDLED.filter { JreManager.isInstalled(ctx, it) }
+    fun installedJres(): List<Int> = JreManager.MAJORS.filter { JreManager.isInstalled(ctx, it) }
     fun jreInstalled(major: Int) = JreManager.isInstalled(ctx, major)
     fun jreVersionLabel(major: Int) = JreManager.versionLabel(ctx, major)
     fun jreSize(major: Int) = JreManager.installedSize(ctx, major)

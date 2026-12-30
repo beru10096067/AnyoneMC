@@ -54,6 +54,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import dev.tinymcserver.app.core.backup.AutoBackups
+import dev.tinymcserver.app.core.backup.BackupManager
 import dev.tinymcserver.app.core.i18n.t
 import dev.tinymcserver.app.core.storage.StorageUsage
 import dev.tinymcserver.app.ui.AppViewModel
@@ -123,7 +125,14 @@ fun StorageUsageScreen(vm: AppViewModel, nav: NavController, id: String) {
     fun deleteBackups(files: List<File>) {
         if (files.isEmpty()) return
         scope.launch {
-            val (n, freed) = withContext(Dispatchers.IO) { StorageUsage.deleteFiles(files) }
+            val before = report?.buckets?.firstOrNull { it.key == StorageUsage.BACKUP }?.bytes ?: 0L
+            // 中身を分け合っているので、空いた量は消した後に数え直す
+            val left = runCatching {
+                BackupManager.delete(ctx, id, files)
+                withContext(Dispatchers.IO) { StorageUsage.scan(ctx, id) }.buckets.first { it.key == StorageUsage.BACKUP }.bytes
+            }.getOrNull()
+            val n = files.count { !it.exists() }
+            val freed = (before - (left ?: before)).coerceAtLeast(0)
             if (n > 0) {
                 vm.toast(t("已删除 %s 个备份，释放 %s", n, StorageUsage.formatBytes(freed)))
                 reload++
@@ -325,7 +334,7 @@ fun StorageUsageScreen(vm: AppViewModel, nav: NavController, id: String) {
                                             )
                                         }
                                         Text(
-                                            t("共 %s 个备份。保留最近 3 个，删除较早的即可释放空间。", r.backups.size),
+                                            t("共 %s 个备份。手动和自动各保留最近 3 个，删除较早的即可释放空间。", r.backups.size),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(top = 4.dp),
@@ -333,9 +342,9 @@ fun StorageUsageScreen(vm: AppViewModel, nav: NavController, id: String) {
                                         Spacer(Modifier.height(10.dp))
                                         Button(
                                             onClick = { confirmPrune = true },
-                                            enabled = r.backups.size > 3,
+                                            enabled = older(r.backups).isNotEmpty(),
                                             modifier = Modifier.fillMaxWidth(),
-                                        ) { Text(t("只保留最近 3 个")) }
+                                        ) { Text(t("各保留最近 3 个")) }
                                         Spacer(Modifier.height(6.dp))
                                         r.backups.take(30).forEach { zip ->
                                             Row(
@@ -343,12 +352,12 @@ fun StorageUsageScreen(vm: AppViewModel, nav: NavController, id: String) {
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
-                                                    zip.name,
+                                                    BackupManager.label(zip),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     modifier = Modifier.weight(1f),
                                                 )
                                                 Text(
-                                                    StorageUsage.formatBytes(zip.length()),
+                                                    StorageUsage.formatBytes(BackupManager.info(zip)?.added ?: zip.length()),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -463,12 +472,12 @@ fun StorageUsageScreen(vm: AppViewModel, nav: NavController, id: String) {
 
         val backups = r?.backups.orEmpty()
         if (confirmPrune) {
-            val older = backups.drop(3)
+            val older = older(backups)
             AlertDialog(
                 onDismissRequest = { confirmPrune = false },
                 title = { Text(t("旧备份清理")) },
                 text = {
-                    Text(t("将删除 %s 个较旧的备份，保留最近 3 个。", older.size))
+                    Text(t("将删除 %s 个较旧的备份，手动和自动各保留最近 3 个。", older.size))
                 },
                 confirmButton = {
                     TextButton(onClick = {
@@ -483,3 +492,7 @@ fun StorageUsageScreen(vm: AppViewModel, nav: NavController, id: String) {
         }
     }
 }
+
+/** 自動の分が増えても、手動で作った新しいものが押し出されないように分けて数える */
+private fun older(backups: List<File>): List<File> =
+    backups.groupBy { BackupManager.kind(it) == AutoBackups.KIND }.values.flatMap { it.drop(3) }

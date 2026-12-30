@@ -30,10 +30,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,9 +42,10 @@ import androidx.navigation.NavController
 import dev.tinymcserver.app.core.backup.BackupManager
 import dev.tinymcserver.app.core.model.InstanceState
 import dev.tinymcserver.app.core.server.ServerManager
+import dev.tinymcserver.app.core.storage.StorageUsage
 import dev.tinymcserver.app.ui.AppViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import dev.tinymcserver.app.core.i18n.t
@@ -54,11 +54,9 @@ import dev.tinymcserver.app.core.i18n.t
 @Composable
 fun BackupScreen(vm: AppViewModel, nav: NavController, id: String) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val inst = vm.instances.collectAsState().value.firstOrNull { it.id == id }
     if (inst == null) { Text(t("实例不存在"), Modifier.padding(16.dp)); return }
 
-    var tick by remember { mutableIntStateOf(0) }
     var exportTarget by remember { mutableStateOf<File?>(null) }
     var pendingRestore by remember { mutableStateOf<File?>(null) }
     val job by vm.backupJob.collectAsState()
@@ -66,23 +64,20 @@ fun BackupScreen(vm: AppViewModel, nav: NavController, id: String) {
     val controller = remember(id) { ServerManager.controller(ctx, inst) }
     val st by controller.state.collectAsState()
     val stopped = st.state == InstanceState.STOPPED || st.state == InstanceState.CRASHED
-    val backups = remember(tick, busy) { BackupManager.list(ctx, id) }
+    // 自動バックアップが裏で増えるので、表示中はときどき読み直す
+    val backups by produceState(emptyList<BackupRow>(), busy) {
+        while (true) {
+            value = withContext(Dispatchers.IO) { BackupManager.list(ctx, id).map { BackupRow(it, BackupManager.label(it), size(it)) } }
+            delay(3_000)
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         val src = exportTarget
         if (uri != null && src != null) {
-            scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        ctx.contentResolver.openOutputStream(uri)?.use { out ->
-                            src.inputStream().use { it.copyTo(out) }
-                        }
-                    }
-                    vm.toast(t("已导出到所选位置"))
-                }.onFailure { vm.toast(t("导出失败：%s", it.message)) }
-            }
+            vm.exportBackup(inst, src, uri)
         }
         exportTarget = null
     }
@@ -131,21 +126,22 @@ fun BackupScreen(vm: AppViewModel, nav: NavController, id: String) {
                 )
             }
             Text(
-                t("备份保存在实例目录 backups/ 下，可导出到外置存储。") +
+                t("服务端停止时，以及玩家都离开后，会自动备份世界（只保存变化的部分，较早的自动备份会逐步清理）。手动备份不会自动删除。") +
                     if (stopped) "" else "\n" + t("恢复备份前请先停止服务端。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),
             )
             LazyColumn(Modifier.weight(1f)) {
-                items(backups, key = { it.path }) { zip ->
+                items(backups, key = { it.file.path }) { row ->
+                    val zip = row.file
                     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Row(
                             Modifier.fillMaxWidth().padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "${zip.name}\n${"%.1f".format(zip.length() / 1048576.0)} MB",
+                                "${row.label}\n${row.size}",
                                 Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -153,13 +149,11 @@ fun BackupScreen(vm: AppViewModel, nav: NavController, id: String) {
                                 enabled = !busy && stopped,
                                 onClick = { pendingRestore = zip },
                             ) { Icon(Icons.Filled.Restore, contentDescription = t("恢复")) }
-                            IconButton(onClick = {
+                            IconButton(enabled = !busy, onClick = {
                                 exportTarget = zip
-                                exportLauncher.launch(zip.name)
+                                exportLauncher.launch(zip.nameWithoutExtension + ".zip")
                             }) { Icon(Icons.Filled.Download, contentDescription = t("导出")) }
-                            IconButton(onClick = {
-                                BackupManager.delete(zip); tick++
-                            }) { Icon(Icons.Filled.Delete, contentDescription = t("删除")) }
+                            IconButton(enabled = !busy, onClick = { vm.deleteBackup(inst, zip) }) { Icon(Icons.Filled.Delete, contentDescription = t("删除")) }
                         }
                     }
                 }
@@ -171,7 +165,7 @@ fun BackupScreen(vm: AppViewModel, nav: NavController, id: String) {
         AlertDialog(
             onDismissRequest = { pendingRestore = null },
             title = { Text(t("恢复备份")) },
-            text = { Text(t("将用「%s」替换当前的世界与文件，备份之后的改动会丢失。", zip.name)) },
+            text = { Text(t("将用「%s」替换当前的世界与文件，备份之后的改动会丢失。", BackupManager.label(zip))) },
             confirmButton = {
                 TextButton(onClick = {
                     pendingRestore = null
@@ -181,4 +175,11 @@ fun BackupScreen(vm: AppViewModel, nav: NavController, id: String) {
             dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text(t("取消")) } },
         )
     }
+}
+
+private class BackupRow(val file: File, val label: String, val size: String)
+
+private fun size(file: File): String {
+    val info = BackupManager.info(file) ?: return StorageUsage.formatBytes(file.length())
+    return t("新增 %s，全部 %s", StorageUsage.formatBytes(info.added), StorageUsage.formatBytes(info.total))
 }

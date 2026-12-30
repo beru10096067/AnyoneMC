@@ -113,7 +113,7 @@ object StorageUsage {
     fun logsDir(ctx: Context, instanceId: String): File =
         File(Paths.instanceDir(ctx, instanceId), "logs")
 
-    /** 删除指定备份，返回（成功个数, 释放字节）。 */
+    /** 删除指定文件，返回（成功个数, 释放字节）。 */
     fun deleteFiles(files: List<File>): Pair<Int, Long> {
         var count = 0
         var bytes = 0L

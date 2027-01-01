@@ -11,10 +11,10 @@ since 2026-12-22. It is not an official TinyMCServer release. Licensed under the
 
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
 
-以下は TinyMCServer の NOTICE を引き継ぎ、AnyoneMC で追加した部品（九、十）を加えたものです。
-文中の「本项目 / this project」は、TinyMCServer を指します（九、十を除く）。
+以下は TinyMCServer の NOTICE を引き継ぎ、AnyoneMC で追加した部品（九〜十二）を加えたものです。
+文中の「本项目 / this project」は、TinyMCServer を指します（九〜十二を除く）。
 The rest of this file is TinyMCServer's NOTICE plus the components added by AnyoneMC (sections 9
-and 10). "This project" below refers to TinyMCServer, except in those two sections.
+to 12). "This project" below refers to TinyMCServer, except in those sections.
 
 ------------------------------------------------------------------------------
 
@@ -253,3 +253,19 @@ Tiny MC Server — Third-Party Components and Copyright Notices
   来源 / Origin: https://asm.ow2.io/ （org.ow2.asm:asm:9.11.1，未修改 / unmodified；構築 / build script: tools/terrain/build.sh）
   许可证 / License: BSD 3-Clause, Copyright (c) 2000-2011 INRIA, France Telecom
   全文 / Full text: tools/terrain/LICENSE-ASM.txt（terrain.jar にも同梱 / also inside terrain.jar）
+  phone-memo.jar には ASM 9.6（asm、asm-tree）を未修改で同梱。ライセンスは上と同じ。
+  phone-memo.jar bundles unmodified ASM 9.6 (asm, asm-tree) under the same license.
+
+
+十二、遊んでいる間の処理の軽量化（app/src/main/assets/agent/phone-memo.jar、tools/phone-agent/memo）
+12. Server tick optimizations (app/src/main/assets/agent/phone-memo.jar, tools/phone-agent/memo)
+--------------------------------------------------------------------------
+  次の Mod の手法を参考にし、起動時に組み込む形で書き直した。Mod のファイルは同梱していない。
+  Written for load-time patching with reference to the techniques of these mods. No mod files are bundled.
+
+    Lithium — https://github.com/CaffeineMC/lithium
+      JellySquid, 2No2Name, CaffeineMC contributors / LGPL-3.0-only
+    Radium (Forge 版 / Forge port of Lithium, 0.12.4) — https://modrinth.com/mod/radium
+      dima_dencep, NanoLive ほか / and contributors; credits: JellySquid, 2No2Name / LGPL-3.0-only
+      参考にした所 / Referenced for: Brain と Goal の選び方、四角い当たり判定の計算、チャンク探し、装備の確認、区画ごとの記録
+      (brain and goal selection, simple cube collision, chunk lookup, equipment checks, per-section tracking)

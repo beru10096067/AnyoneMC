@@ -6,10 +6,13 @@ cd "$(dirname "$0")"
 OUT=$PWD/../../../app/src/main/assets/agent/phone-memo.jar
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 L=$FORGE_DIR/libraries; ASM=$L/org/ow2/asm
-GAME=$(ls "$L"/net/minecraftforge/forge/1.20.1-*/*-server.jar):$(ls "$L"/net/minecraftforge/forge/1.20.1-*/*-universal.jar):$(ls "$L"/net/minecraft/server/1.20.1-*/*-srg.jar)
+SEEN=$(ls "$L"/net/minecraftforge/forge/1.20.1-*/*-server.jar):$(ls "$L"/net/minecraftforge/forge/1.20.1-*/*-universal.jar):$(ls "$L"/net/minecraft/server/1.20.1-*/*-srg.jar)
 LIBS=$(find "$L" -name '*.jar' ! -path '*/net/minecraft/*' ! -path '*/net/minecraftforge/forge/*' | tr '\n' ':')
 "$JAVA_HOME/bin/javac" -encoding UTF-8 --release 17 -proc:none -Xlint:-options -cp "$ASM/asm/9.6/asm-9.6.jar:$ASM/asm-tree/9.6/asm-tree-9.6.jar" -d "$T" patcher/tinymemo/*.java
-"$JAVA_HOME/bin/javac" -encoding UTF-8 --release 17 -proc:none -nowarn -cp "$GAME:$LIBS" -d "$T/runtime" runtime/tinymemo/*.java
+# 起動時に公開に変えるフィールドなどを、コンパイルのときも同じように見せる
+mkdir "$T/open"; "$JAVA_HOME/bin/java" -cp "$ASM/asm/9.6/asm-9.6.jar" Open.java "$SEEN" "$T/open"
+"$JAVA_HOME/bin/javac" -encoding UTF-8 --release 17 -proc:none -nowarn -cp "$T/open:$LIBS" -d "$T/runtime" runtime/tinymemo/*.java
+rm -r "$T/open"
 (cd "$T"; for j in asm asm-tree; do unzip -qo "$ASM/$j/9.6/$j-9.6.jar" 'org/*'; done)
 cp guards.txt "$T/"
 # 親クラスから順に読み込ませる

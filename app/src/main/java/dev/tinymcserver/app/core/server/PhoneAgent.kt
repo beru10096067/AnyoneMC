@@ -14,7 +14,8 @@ import java.util.zip.ZipFile
  * 启动服务端时附加的原生代理（源码在 tools/phone-agent）：在类加载时改掉服务端空转等待的间隔，
  * 使空闲时的 CPU 唤醒次数从每秒数千次降到约一千次；并在游玩中自动比较大小核的分配，选用本机最快的一种。
  * 対応する版（tools/terrain/versions.txt）では tools/terrain も付け、地形を GPU か C++ で計算する。
- * Forge 1.20.1 还会附加 tools/phone-agent/memo：周围没有变化时沿用上次的计算结果。不改动任何服务端文件，也不需要模组。
+ * tools/phone-agent/memo（版の一覧は versions.txt）も付け、まわりが変わっていない間は前の計算の結果を使い回す。
+ * 不改动任何服务端文件，也不需要模组。
  */
 object PhoneAgent {
 
@@ -31,21 +32,28 @@ object PhoneAgent {
 
     /** 返回要附加的 JVM 参数；这台设备或这个 JRE 上加载不了的不会附加，服务端照常启动 */
     fun prepare(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): List<String> =
-        listOfNotNull(phone(ctx, cfg, major, instanceDir), terrain(ctx, cfg, major, instanceDir))
+        phone(ctx, cfg, major, instanceDir) + listOfNotNull(terrain(ctx, cfg, major, instanceDir))
 
-    private fun phone(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): String? = runCatching {
+    private fun phone(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): List<String> = runCatching {
         // エージェントは JVMTI 11 以降が前提。Java 8 では何もしないので付けない
-        if (major < 11) return null
+        if (major < 11) return emptyList()
         val lib = install(ctx, LIB)
-        val memo = if (usesMemo(cfg)) runCatching { install(ctx, MEMO) }.getOrNull() else null
-        listOfNotNull(memo?.let { LaunchArgs.agent(lib, it) }, LaunchArgs.agent(lib)).firstOrNull { arg ->
-            usable.getOrPut(major to arg) { loads(Paths.jreHome(ctx, major), arg, instanceDir) }
+        val memo = if (usesParts(cfg, major)) runCatching { install(ctx, MEMO).takeIf { knowsMemo(it, cfg) } }.getOrNull() else null
+        listOfNotNull(memo?.let { memoArgs(lib, it, cfg) }, listOf(LaunchArgs.agent(lib))).firstOrNull { args ->
+            usable.getOrPut(major to args.joinToString(" ")) { runs(emptyList(), Paths.jreHome(ctx, major), instanceDir, *args.toTypedArray()) }
         }
-    }.getOrNull()
+    }.getOrNull().orEmpty()
+
+    /** 部品には、対応する版と種類ごとの表が入っている */
+    internal fun knowsMemo(jar: File, cfg: InstanceConfig): Boolean =
+        ZipFile(jar).use { it.getEntry("v/${cfg.mcVersion}/${cfg.typeKey}.txt") != null }
+
+    internal fun memoArgs(lib: File, jar: File, cfg: InstanceConfig): List<String> =
+        listOf(LaunchArgs.agent(lib, jar), "-Danyone.memo=${cfg.mcVersion},${cfg.typeKey}")
 
     /** 地形の計算を速くする部品。GPUが使えない端末では、同じ計算をCPUで行う */
     private fun terrain(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): String? = runCatching {
-        if (!usesTerrain(cfg, major)) return null
+        if (!usesParts(cfg, major)) return null
         val lib = install(ctx, TERRAIN)
         val jar = install(ctx, TERRAIN_JAR)
         if (!knows(jar, cfg.mcVersion)) return null
@@ -53,8 +61,8 @@ object PhoneAgent {
         arg.takeIf { usable.getOrPut(major to arg) { loads(Paths.jreHome(ctx, major), arg, instanceDir) } }
     }.getOrNull()
 
-    /** 部品のクラスは Java 17 用。Paper 系は地形を作る仕組みが違うので付けない */
-    internal fun usesTerrain(cfg: InstanceConfig, major: Int): Boolean = major >= 17 &&
+    /** 版ごとの部品（地形と、計算の使い回し）のクラスは Java 17 用。Paper 系は中の作りが違うので付けない */
+    internal fun usesParts(cfg: InstanceConfig, major: Int): Boolean = major >= 17 &&
         cfg.type in setOf(ServerType.VANILLA, ServerType.FABRIC, ServerType.FORGE, ServerType.NEOFORGE)
 
     /** 対応する版は部品の中に入っている。版が増えても、アプリ側に一覧を持たなくてよい */
@@ -115,9 +123,6 @@ object PhoneAgent {
         val prefix = listOf(file.absolutePath)
         prefix.takeIf { usable.getOrPut(major to file.path) { runs(prefix, Paths.jreHome(ctx, major), instanceDir) } }
     }.getOrNull().orEmpty()
-
-    /** 改写器按 Forge 1.20.1 的方法名编写；即使版本不符，它也会因内容对不上而自行停用 */
-    internal fun usesMemo(cfg: InstanceConfig): Boolean = cfg.type == ServerType.FORGE && cfg.mcVersion == "1.20.1"
 
     private fun install(ctx: Context, asset: String): File {
         val file = File(ctx.filesDir, asset)

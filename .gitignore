@@ -31,3 +31,6 @@ tools/terrain/build/
 app/src/main/assets/agent/libterrain.so
 app/src/main/assets/agent/terrain-probe
 app/src/main/assets/agent/terrain.jar
+
+# 計算の使い回しの部品（Mojangの対応表から作る名前を含むので、tools/phone-agent/memo/build.sh で毎回作る）
+app/src/main/assets/agent/phone-memo.jar

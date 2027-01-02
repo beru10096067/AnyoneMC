@@ -29,7 +29,14 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+//#if >=26.1
+import net.minecraft.world.entity.EntityFluidInteraction;
+//#endif
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+//#if >=1.21.5
+import net.minecraft.world.entity.EntityEquipment;
+//#endif
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.Brain;
@@ -39,6 +46,9 @@ import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.entity.ai.village.poi.PoiSection;
 import net.minecraft.world.entity.ai.village.poi.PoiType;
+//#if >=1.21.2
+import net.minecraft.world.entity.vehicle.AbstractMinecart;
+//#endif
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.ChunkPos;
@@ -53,12 +63,16 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.entity.Hopper;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.tags.TagKey;
+//#if >=1.19.3
 import net.minecraft.util.AbortableIterationConsumer;
+//#endif
 import net.minecraft.world.level.entity.EntitySection;
 import net.minecraft.world.level.entity.EntitySectionStorage;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -125,7 +139,7 @@ public final class Memo {
 
     // ---- 区画の変更番号 ----
 
-    static int version(LevelChunkSection s) { return ((Count) s.m_63019_()).tiny$get(); }
+    static int version(LevelChunkSection s) { return ((Count) s.getStates()).tiny$get(); }
 
     static final class OfSection {
         private int fluidAt = -1, plainAt = -1, wideAt = -1;
@@ -144,7 +158,7 @@ public final class Memo {
         boolean fluid(LevelChunkSection s) {
             int v = version(s);
             if (v != fluidAt) {
-                fluid = s.m_63019_().m_63109_(b -> !b.m_60819_().m_76178_());
+                fluid = s.getStates().maybeHas(b -> !b.getFluidState().isEmpty());
                 fluidAt = v;
             }
             return fluid;
@@ -153,7 +167,7 @@ public final class Memo {
         boolean plain(LevelChunkSection s) {
             int v = version(s);
             if (v != plainAt) {
-                plain = !s.m_63019_().m_63109_(b -> !fixedShape(b));
+                plain = !s.getStates().maybeHas(b -> !fixedShape(b));
                 plainAt = v;
             }
             return plain;
@@ -162,7 +176,7 @@ public final class Memo {
         boolean wide(LevelChunkSection s) {
             int v = version(s);
             if (v != wideAt) {
-                wide = s.m_63019_().m_63109_(Walls::wide);
+                wide = s.getStates().maybeHas(Walls::wide);
                 wideAt = v;
             }
             return wide;
@@ -174,9 +188,9 @@ public final class Memo {
 
     private static boolean ok(int what, BlockState b) {
         return switch (what) {
-            case NO_FLUID -> b.m_60819_().m_76178_();
+            case NO_FLUID -> b.getFluidState().isEmpty();
             case FIXED_SHAPE -> fixedShape(b);
-            default -> b.m_60795_();
+            default -> b.isAir();
         };
     }
 
@@ -210,22 +224,22 @@ public final class Memo {
             this.x0 = x0; this.y0 = y0; this.z0 = z0; this.x1 = x1; this.y1 = y1; this.z1 = z1;
             if (x1 - x0 > 15 || y1 - y0 > 15 || z1 - z0 > 15) return false;
             for (int cx = x0 >> 4; cx <= x1 >> 4; cx++) for (int cz = z0 >> 4; cz <= z1 >> 4; cz++) {
-                LevelChunk c = l.m_7726_().m_7131_(cx, cz);
+                LevelChunk c = l.getChunkSource().getChunkNow(cx, cz);
                 if (c == null) return false;
-                LevelChunkSection[] all = c.m_7103_();
-                int min = c.m_151560_();
+                LevelChunkSection[] all = c.getSections();
+                int min = c.getMinSection();
                 for (int sy = y0 >> 4; sy <= y1 >> 4; sy++) {
                     if (sy < min || sy - min >= all.length) continue;
                     LevelChunkSection s = all[sy - min];
-                    sections[n] = (Count) s.m_63019_();
+                    sections[n] = (Count) s.getStates();
                     versions[n++] = version(s);
                     OfSection known = OfSection.of(s);
-                    if (what == NO_FLUID ? !known.fluid(s) : what == FIXED_SHAPE ? known.plain(s) : s.m_188008_()) continue;
+                    if (what == NO_FLUID ? !known.fluid(s) : what == FIXED_SHAPE ? known.plain(s) : s.hasOnlyAir()) continue;
                     everywhere = false;
                     for (int y = Math.max(y0, sy << 4); y <= Math.min(y1, (sy << 4) + 15); y++)
                         for (int z = Math.max(z0, cz << 4); z <= Math.min(z1, (cz << 4) + 15); z++)
                             for (int x = Math.max(x0, cx << 4); x <= Math.min(x1, (cx << 4) + 15); x++)
-                                if (!ok(what, s.m_62982_(x & 15, y & 15, z & 15))) return false;
+                                if (!ok(what, s.getBlockState(x & 15, y & 15, z & 15))) return false;
                 }
             }
             at = epoch;
@@ -244,6 +258,7 @@ public final class Memo {
         Move last = new Move(), older = new Move();
         /** 比べる回だけ入る、計算前の液体の高さ */
         Object2DoubleMap<?> before;
+        boolean checking;
 
         static OfEntity of(Entity e) {
             Slot slot = (Slot) e;
@@ -260,21 +275,60 @@ public final class Memo {
     static final class Dry extends Stamp {
         boolean is(Level l, AABB b) {
             // 範囲の取り方は元の計算と同じ（0.001 縮めた箱）
-            int a = floor(b.f_82288_ + .001), c = floor(b.f_82289_ + .001), d = floor(b.f_82290_ + .001);
-            int e = (int) Math.ceil(b.f_82291_ - .001) - 1, f = (int) Math.ceil(b.f_82292_ - .001) - 1, g = (int) Math.ceil(b.f_82293_ - .001) - 1;
+            int a = floor(b.minX + .001), c = floor(b.minY + .001), d = floor(b.minZ + .001);
+            int e = (int) Math.ceil(b.maxX - .001) - 1, f = (int) Math.ceil(b.maxY - .001) - 1, g = (int) Math.ceil(b.maxZ - .001) - 1;
             return holds(a, c, d, e, f, g) || record(l, a, c, d, e, f, g, NO_FLUID);
         }
     }
 
-    public static boolean dry(Entity e, Level l, AABB box, Object2DoubleMap<?> heights) {
+//#if >=26.1
+    /** 元の計算が、流れを調べる1マス外側まで含めて「液体がありうるか」を見る所。触れる範囲に無ければ、元の計算も何も見つけずに終わる */
+    public static boolean fluidNear(Level l, int a, int b, int c, int d, int e, int f, Entity who) {
+        if (On.fluid && onServer()) {
+            calls[FLUID]++;
+            Stamp s = OfEntity.of(who).dry;
+            if (s.holds(a + 1, b, c + 1, d - 1, e, f - 1) || s.record(l, a + 1, b, c + 1, d - 1, e, f - 1, NO_FLUID)) {
+                if (!sample(FLUID)) return false;
+                for (BlockPos p : BlockPos.betweenClosed(a + 1, b, c + 1, d - 1, e, f - 1)) if (!l.getFluidState(p).isEmpty()) {
+                    mismatch(FLUID, p);
+                    break;
+                }
+            }
+        }
+        return EntityFluidInteraction.hasFluidAndLoaded(l, a, b, c, d, e, f);
+    }
+//#else
+    public static boolean dry(Entity e, Object2DoubleMap<?> heights) {
         if (!On.fluid || !onServer()) return false;
         calls[FLUID]++;
         OfEntity o = OfEntity.of(e);
         o.before = null;
-        if (!o.dry.is(l, box)) return false;
+        if (!o.dry.is(e.level(), e.getBoundingBox())) return false;
         if (!sample(FLUID)) return true;
         o.before = copy(heights);
         return false;
+    }
+
+    /** Vanilla と Fabric。水と溶岩で1回ずつ呼ばれ、元の計算は、液体が無ければ高さ 0 を入れて false を返す */
+    public static boolean dry(Entity e, Object tag) {
+        if (!On.fluid || !onServer()) return false;
+        calls[FLUID]++;
+        OfEntity o = OfEntity.of(e);
+        o.checking = false;
+        if (!o.dry.is(e.level(), e.getBoundingBox())) return false;
+        if (sample(FLUID)) {
+            o.checking = true;
+            return false;
+        }
+        e.fluidHeight.put((TagKey<Fluid>) tag, 0.0);
+        return true;
+    }
+
+    public static void dryCheck(boolean in, Entity e) {
+        if (!On.fluid || !onServer()) return;
+        OfEntity o = OfEntity.of(e);
+        if (o.checking && in) mismatch(FLUID, e);
+        o.checking = false;
     }
 
     private static <K> Object2DoubleMap<K> copy(Object2DoubleMap<K> m) { return new Object2DoubleOpenHashMap<>(m); }
@@ -285,6 +339,7 @@ public final class Memo {
         if (o.before != null && !o.before.equals(heights)) mismatch(FLUID, e);
         o.before = null;
     }
+//#endif
 
     // ---- 壁や床：同じ場所から同じ向きに動こうとして、まわりのブロックも同じなら、前回の結果を使う ----
 
@@ -293,19 +348,19 @@ public final class Memo {
         AABB box;
         Vec3 result;
 
-        boolean same(Vec3 m, AABB b) { return box != null && m.f_82479_ == x && m.f_82480_ == y && m.f_82481_ == z && (b == box || b.equals(box)); }
+        boolean same(Vec3 m, AABB b) { return box != null && m.x == x && m.y == y && m.z == z && (b == box || b.equals(box)); }
 
         void start(Vec3 m, AABB b) {
             result = null;
-            x = m.f_82479_; y = m.f_82480_; z = m.f_82481_;
+            x = m.x; y = m.y; z = m.z;
             box = b;
         }
 
         boolean record(Level l) {
             result = null;
-            AABB b = box.m_82363_(x, y, z);
-            return record(l, floor(b.f_82288_ - 1e-7) - 1, floor(b.f_82289_ - 1e-7) - 1, floor(b.f_82290_ - 1e-7) - 1,
-                floor(b.f_82291_ + 1e-7) + 1, floor(b.f_82292_ + 1e-7) + 1, floor(b.f_82293_ + 1e-7) + 1, FIXED_SHAPE);
+            AABB b = box.expandTowards(x, y, z);
+            return record(l, floor(b.minX - 1e-7) - 1, floor(b.minY - 1e-7) - 1, floor(b.minZ - 1e-7) - 1,
+                floor(b.maxX + 1e-7) + 1, floor(b.maxY + 1e-7) + 1, floor(b.maxZ + 1e-7) + 1, FIXED_SHAPE);
         }
     }
 
@@ -319,7 +374,7 @@ public final class Memo {
         expected = null;
         if (e == null || !others.isEmpty()) return null;
         calls[COLLIDE]++;
-        if (l.m_6857_().m_187566_(e, box.m_82369_(m))) return null;
+        if (l.getWorldBorder().isInsideCloseToBorder(e, box.expandTowards(m))) return null;
         OfEntity o = OfEntity.of(e);
         Move t = o.last.same(m, box) ? o.last : o.older.same(m, box) ? o.older : null;
         if (t == null) {
@@ -336,7 +391,7 @@ public final class Memo {
             expectedBy = COLLIDE;
             return null;
         }
-        if (!STANDS_ON_FLUID.get(e.getClass()) && t.record(l)) recording = t;
+        if (!special(e) && t.record(l)) recording = t;
         return walls(e, m, box, l);
     }
 
@@ -356,16 +411,16 @@ public final class Memo {
     }
 
     public static Iterable<VoxelShape> blocks(CollisionGetter g, Entity e, AABB box) {
-        if (!On.walls || !(g instanceof Level l) || !onServer()) return g.m_186434_(e, box);
+        if (!On.walls || !(g instanceof Level l) || !onServer()) return g.getBlockCollisions(e, box);
         calls[WALLS]++;
         int any = Walls.any(l, e, box);
-        if (any < 0) return g.m_186434_(e, box);
+        if (any < 0) return g.getBlockCollisions(e, box);
         if (sample(WALLS)) {
-            var original = g.m_186434_(e, box);
+            var original = g.getBlockCollisions(e, box);
             if (original.iterator().hasNext() != any > 0) mismatch(WALLS, box);
             return original;
         }
-        return any > 0 ? List.of(Shapes.m_83144_()) : List.of();
+        return any > 0 ? List.of(Shapes.block()) : List.of();
     }
 
     private static Optional<BlockPos> expectedSupport;
@@ -385,7 +440,13 @@ public final class Memo {
         expectedSupport = null;
     }
 
-    static boolean standsOnFluid(Entity e) { return STANDS_ON_FLUID.get(e.getClass()); }
+    /** 当たり判定の見え方が、ほかと違うエンティティ（液体の上を歩くもの、坂のレールを避けるトロッコ） */
+    static boolean special(Entity e) {
+//#if >=1.21.2
+        if (e instanceof AbstractMinecart) return true;
+//#endif
+        return STANDS_ON_FLUID.get(e.getClass());
+    }
 
     public static void moved(Vec3 result) {
         if (!On.collide || !onServer()) return;
@@ -396,18 +457,18 @@ public final class Memo {
     }
 
     static boolean fixedShape(BlockState s) {
-        Block b = s.m_60734_();
-        return !b.m_49967_() && VANILLA_SHAPE.get(b.getClass());
+        Block b = s.getBlock();
+        return !b.hasDynamicShape() && VANILLA_SHAPE.get(b.getClass());
     }
 
     // ---- 押し合い：近くに当たり判定のあるエンティティ（ボートなど）がいなければ、探さない ----
 
     public static List<VoxelShape> noneSolid(Level l, Entity e, AABB box) {
-        if (!On.entities || !onServer()) return l.m_183134_(e, box);
+        if (!On.entities || !onServer()) return l.getEntityCollisions(e, box);
         calls[ENTITIES]++;
-        if (PICKY.get(e.getClass()) || !l.getPartEntities().isEmpty() || !noneSolid(l, box)) return l.m_183134_(e, box);
+        if (PICKY.get(e.getClass()) || !((Accessors.Entities) l).tiny$whole() || !noneSolid(l, box)) return l.getEntityCollisions(e, box);
         if (!sample(ENTITIES)) return List.of();
-        List<VoxelShape> r = l.m_183134_(e, box);
+        List<VoxelShape> r = l.getEntityCollisions(e, box);
         if (!r.isEmpty()) mismatch(ENTITIES, e);
         return r;
     }
@@ -416,10 +477,10 @@ public final class Memo {
         if (!(((Accessors.Entities) l).tiny$entities() instanceof Accessors.Sections g)) return false;
         EntitySectionStorage<?> all = (EntitySectionStorage<?>) g.tiny$sections();
         // 元の検索と同じく、区画をまたいではみ出す分（横2・下4）まで見る
-        int x0 = floor(b.f_82288_ - 2.1) >> 4, x1 = floor(b.f_82291_ + 2.1) >> 4, z0 = floor(b.f_82290_ - 2.1) >> 4, z1 = floor(b.f_82293_ + 2.1) >> 4;
-        int y0 = floor(b.f_82289_ - 4.1) >> 4, y1 = floor(b.f_82292_ + .1) >> 4;
+        int x0 = floor(b.minX - 2.1) >> 4, x1 = floor(b.maxX + 2.1) >> 4, z0 = floor(b.minZ - 2.1) >> 4, z1 = floor(b.maxZ + 2.1) >> 4;
+        int y0 = floor(b.minY - 4.1) >> 4, y1 = floor(b.maxY + .1) >> 4;
         for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) for (int y = y0; y <= y1; y++) {
-            EntitySection<?> s = all.m_156895_(SectionPos.m_123209_(x, y, z));
+            EntitySection<?> s = all.getSection(SectionPos.asLong(x, y, z));
             if (s != null && ((Count) s).tiny$get() > 0) return false;
         }
         return true;
@@ -432,7 +493,7 @@ public final class Memo {
 
     public static void boxed(Entity e) {
         OfEntity o = (OfEntity) ((Slot) e).tiny$get();
-        if (o != null && o.boxes != null) o.boxes.put(o.index, e.f_19828_);
+        if (o != null && o.boxes != null) o.boxes.put(o.index, e.bb);
     }
 
     private static Boxes boxes(EntitySection<?> s) {
@@ -445,33 +506,52 @@ public final class Memo {
     public static void boxAdded(EntitySection<?> s, Object e) { boxes(s).add((Entity) e); }
     public static void boxRemoved(boolean done, EntitySection<?> s, Object e) { if (done) boxes(s).remove((Entity) e); }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    public static AbortableIterationConsumer.Continuation near(EntitySection<?> s, AABB q, AbortableIterationConsumer then) {
+    private static Boxes near(EntitySection<?> s, AABB q) {
         if (!On.boxes || !onServer()) return null;
         Boxes b = boxes(s);
         if (sample(BOXES) && !b.right(s, q)) {
             mismatch(BOXES, q);
             return null;
         }
-        return b.near(q, then);
+        return b;
     }
+
+//#if >=1.19.3
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static AbortableIterationConsumer.Continuation near(EntitySection<?> s, AABB q, AbortableIterationConsumer then) {
+        Boxes b = near(s, q);
+        return b == null ? null : b.near(q, then);
+    }
+//#else
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static boolean near(EntitySection<?> s, AABB q, Consumer then) {
+        Boxes b = near(s, q);
+        if (b != null) b.near(q, then);
+        return b != null;
+    }
+//#endif
 
     // ---- ホッパー：吸い込む範囲に何もいなければ、アイテムを探さない ----
 
-    private static AABB suck;
+//#if <1.20.5
+    private static final AABB suck = Hopper.SUCK.bounds();
+    private static boolean otherSuck(Hopper h) { return h.getSuckShape() != Hopper.SUCK; }
+//#else
+    private static final AABB suck = Hopper.SUCK_AABB;
+    private static boolean otherSuck(Hopper h) { return h.getSuckAabb() != Hopper.SUCK_AABB; }
+//#endif
     private static boolean itemsChecking;
 
     public static boolean noItems(Level l, Hopper h) {
-        if (!On.items || !onServer() || h.m_59300_() != Hopper.f_59298_ || !(((Accessors.Entities) l).tiny$entities() instanceof Accessors.Sections g)) return false;
+        if (!On.items || !onServer() || otherSuck(h) || !(((Accessors.Entities) l).tiny$entities() instanceof Accessors.Sections g)) return false;
         calls[ITEMS]++;
-        if (suck == null) suck = Hopper.f_59298_.m_83215_();
-        double x = h.m_6343_() - .5, y = h.m_6358_() - .5, z = h.m_6446_() - .5;
-        AABB q = suck.m_82386_(x, y, z);
+        double x = h.getLevelX() - .5, y = h.getLevelY() - .5, z = h.getLevelZ() - .5;
+        AABB q = suck.move(x, y, z);
         EntitySectionStorage<?> all = (EntitySectionStorage<?>) g.tiny$sections();
-        int x0 = floor(q.f_82288_ - 2.1) >> 4, x1 = floor(q.f_82291_ + 2.1) >> 4, z0 = floor(q.f_82290_ - 2.1) >> 4, z1 = floor(q.f_82293_ + 2.1) >> 4;
-        int y0 = floor(q.f_82289_ - 4.1) >> 4, y1 = floor(q.f_82292_ + .1) >> 4;
+        int x0 = floor(q.minX - 2.1) >> 4, x1 = floor(q.maxX + 2.1) >> 4, z0 = floor(q.minZ - 2.1) >> 4, z1 = floor(q.maxZ + 2.1) >> 4;
+        int y0 = floor(q.minY - 4.1) >> 4, y1 = floor(q.maxY + .1) >> 4;
         for (int a = x0; a <= x1; a++) for (int c = z0; c <= z1; c++) for (int b = y0; b <= y1; b++) {
-            EntitySection<?> s = all.m_156895_(SectionPos.m_123209_(a, b, c));
+            EntitySection<?> s = all.getSection(SectionPos.asLong(a, b, c));
             if (s != null && boxes(s).any(q)) return false;
         }
         if (!sample(ITEMS)) return true;
@@ -494,28 +574,28 @@ public final class Memo {
     }
 
     public static boolean tickerValid(BlockEntityType<?> type, BlockState s, Object ticker) {
-        if (!On.blockEntity || !onServer()) return type.m_155262_(s);
+        if (!On.blockEntity || !onServer()) return type.isValid(s);
         OfBlockEntity o = (OfBlockEntity) ((Slot) ticker).tiny$get();
         if (o != null && o.valid == s) return true;
-        boolean r = type.m_155262_(s);
+        boolean r = type.isValid(s);
         if (o != null) o.valid = r ? s : null;
         return r;
     }
 
     public static BlockState tickerState(LevelChunk c, BlockPos p, Object ticker) {
-        if (!On.blockEntity || !onServer()) return c.m_8055_(p);
+        if (!On.blockEntity || !onServer()) return c.getBlockState(p);
         calls[BLOCK_ENTITY]++;
         OfBlockEntity o = (OfBlockEntity) ((Slot) ticker).tiny$get();
         if (o != null && version(o.section) == o.version) {
-            if (sample(BLOCK_ENTITY) && c.m_8055_(p) != o.state) {
+            if (sample(BLOCK_ENTITY) && c.getBlockState(p) != o.state) {
                 mismatch(BLOCK_ENTITY, p);
-                return c.m_8055_(p);
+                return c.getBlockState(p);
             }
             return o.state;
         }
-        BlockState s = c.m_8055_(p);
-        int i = c.m_151564_(p.m_123342_());
-        LevelChunkSection[] all = c.m_7103_();
+        BlockState s = c.getBlockState(p);
+        int i = c.getSectionIndex(p.getY());
+        LevelChunkSection[] all = c.getSections();
         if (i >= 0 && i < all.length) {
             if (o == null) ((Slot) ticker).tiny$set(o = new OfBlockEntity());
             o.section = all[i];
@@ -537,14 +617,19 @@ public final class Memo {
 
     public static Object poiPut(Long2ObjectMap<Object> m, long section, Object v, Object storage) {
         Object old = m.put(section, v);
-        columns(storage).remove(ChunkPos.m_45589_(SectionPos.m_123213_(section), SectionPos.m_123230_(section)));
+        columns(storage).remove(ChunkPos.asLong(SectionPos.x(section), SectionPos.z(section)));
         return old;
+    }
+
+    public static Object poiRemove(Long2ObjectMap<Object> m, long section, Object storage) {
+        columns(storage).remove(ChunkPos.asLong(SectionPos.x(section), SectionPos.z(section)));
+        return m.remove(section);
     }
 
     private static Object[] column(Accessors.Poi s, ChunkPos c) {
         LevelHeightAccessor h = (LevelHeightAccessor) s.tiny$height();
         List<Object> l = new ArrayList<>();
-        for (int y = h.m_151560_(); y < h.m_151561_(); y++) s.tiny$load(SectionPos.m_123209_(c.f_45578_, y, c.f_45579_)).ifPresent(l::add);
+        for (int y = h.getMinSection(); y < h.getMaxSection(); y++) s.tiny$load(SectionPos.asLong(c.x, y, c.z)).ifPresent(l::add);
         return l.toArray();
     }
 
@@ -552,14 +637,14 @@ public final class Memo {
         if (!On.poi || !onServer()) return null;
         calls[POI]++;
         var columns = columns(manager);
-        long key = c.m_45588_();
+        long key = c.toLong();
         Object[] known = columns.get(key);
         if (known == null) columns.put(key, known = column((Accessors.Poi) manager, c));
         else if (sample(POI) && !Arrays.equals(known, column((Accessors.Poi) manager, c))) {
             mismatch(POI, c);
             return null;
         }
-        return known.length == 0 ? Stream.empty() : Arrays.stream(known).flatMap(s -> ((PoiSection) s).m_27304_(type, occupancy));
+        return known.length == 0 ? Stream.empty() : Arrays.stream(known).flatMap(s -> ((PoiSection) s).getRecords(type, occupancy));
     }
 
     // ---- 自然発生の数え上げ：1回の数え上げの中で、同じチャンクを探し直さない ----
@@ -578,7 +663,7 @@ public final class Memo {
 
     public static void spawnReset(LocalMobCapCalculator calculator) {
         if (!onServer()) return;
-        Slot level = (Slot) calculator.f_186499_;
+        Slot level = (Slot) calculator.chunkMap;
         spawning = (OfSpawn) level.tiny$get();
         if (spawning == null) level.tiny$set(spawning = new OfSpawn());
         if (spawning.at != holders) Arrays.fill(spawning.chunks, null);
@@ -589,7 +674,7 @@ public final class Memo {
 
     public static void spawnChunk(NaturalSpawner.ChunkGetter g, long key, Consumer<LevelChunk> then) {
         if (!On.spawn || !onServer()) {
-            g.m_47103_(key, then);
+            g.query(key, then);
             return;
         }
         calls[SPAWN]++;
@@ -599,19 +684,20 @@ public final class Memo {
         if (c != null && s.keys[i] == key) {
             if (sample(SPAWN)) {
                 LevelChunk[] found = new LevelChunk[1];
-                g.m_47103_(key, x -> found[0] = x);
+                g.query(key, x -> found[0] = x);
                 if (found[0] != c) mismatch(SPAWN, key);
             }
             then.accept(c);
             return;
         }
-        g.m_47103_(key, x -> {
+        g.query(key, x -> {
             s.chunks[i] = x;
             s.keys[i] = key;
             then.accept(x);
         });
     }
 
+//#if <26.3
     /** 湧く数を費用で抑える種類（ソウルサンドの谷のガストなど）。ほかの種類では、足元のバイオームを調べても使わない */
     private static Object costsOf;
     private static final Set<EntityType<?>> costly = new HashSet<>();
@@ -619,21 +705,22 @@ public final class Memo {
 
     public static Biome spawnBiome(BlockPos p, ChunkAccess c, Entity e) {
         if (On.spawn && onServer()) {
-            var all = e.m_9236_().m_9598_();
+            var all = e.level().registryAccess();
             if (all != costsOf) {
                 costsOf = all;
                 costly.clear();
                 free = null;
-                for (Biome b : all.m_175515_(Registries.f_256952_)) {
-                    var costs = b.m_47518_().getEntityTypes();
+                for (Biome b : all.registryOrThrow(Registries.BIOME)) {
+                    var costs = b.getMobSettings().mobSpawnCosts.keySet();
                     costly.addAll(costs);
                     if (costs.isEmpty()) free = b;
                 }
             }
-            if (free != null && !costly.contains(e.m_6095_())) return free;
+            if (free != null && !costly.contains(e.getType())) return free;
         }
-        return NaturalSpawner.m_47095_(p, c);
+        return NaturalSpawner.getRoughBiome(p, c);
     }
+//#endif
 
     // ---- チャンク探し：元の4つ分の覚えを、広げて使う。忘れる時も元と同じ ----
 
@@ -652,10 +739,10 @@ public final class Memo {
     }
 
     public static LevelChunk chunk(ServerChunkCache source, int x, int z, ChunkStatus status) {
-        if (status != ChunkStatus.f_62326_ || !On.chunks || Thread.currentThread() != source.f_8330_) return null;
+        if (status != ChunkStatus.FULL || !On.chunks || Thread.currentThread() != source.mainThread) return null;
         OfChunks o = (OfChunks) ((Slot) source).tiny$get();
         if (o == null) return null;
-        long key = ChunkPos.m_45589_(x, z);
+        long key = ChunkPos.asLong(x, z);
         int i = place(key);
         if (o.keys[i] != key || o.at[i] != o.now) return null;
         if (!sample(CHUNKS)) return o.chunks[i];
@@ -667,15 +754,15 @@ public final class Memo {
 
     /** 読み込み済みと分かっているチャンクなら true */
     public static boolean loaded(ServerChunkCache source, int x, int z) {
-        if (loadedChecking || !On.chunks || Thread.currentThread() != source.f_8330_) return false;
+        if (loadedChecking || !On.chunks || Thread.currentThread() != source.mainThread) return false;
         OfChunks o = (OfChunks) ((Slot) source).tiny$get();
         if (o == null) return false;
-        long key = ChunkPos.m_45589_(x, z);
+        long key = ChunkPos.asLong(x, z);
         int i = place(key);
         if (o.keys[i] != key || o.at[i] != o.now) return false;
         if (sample(CHUNKS)) {
             loadedChecking = true;
-            boolean r = source.m_5563_(x, z);
+            boolean r = source.hasChunk(x, z);
             loadedChecking = false;
             if (!r) mismatch(CHUNKS, key);
             return r;
@@ -684,12 +771,12 @@ public final class Memo {
     }
 
     public static void chunkFound(ChunkAccess c, ServerChunkCache source, int x, int z, ChunkStatus status) {
-        if (status != ChunkStatus.f_62326_ || !On.chunks || !(c instanceof LevelChunk l) || Thread.currentThread() != source.f_8330_) return;
+        if (status != ChunkStatus.FULL || !On.chunks || !(c instanceof LevelChunk l) || Thread.currentThread() != source.mainThread) return;
         OfChunks o = (OfChunks) ((Slot) source).tiny$get();
         if (o == null) return;
-        long key = ChunkPos.m_45589_(x, z);
+        long key = ChunkPos.asLong(x, z);
         if (o.expected != null) {
-            if (o.expected != c && o.expected.m_7697_().m_45588_() == key) mismatch(CHUNKS, key);
+            if (o.expected != c && o.expected.getPos().toLong() == key) mismatch(CHUNKS, key);
             o.expected = null;
         }
         int i = place(key);
@@ -701,7 +788,7 @@ public final class Memo {
     // ---- ランダムtick・考える処理（中身は Ticks と Minds） ----
 
     public static LevelChunkSection[] randomTicks(LevelChunk c, ServerLevel level, int speed) {
-        return On.tick && onServer() ? Ticks.run(c, level, speed) : c.m_7103_();
+        return On.tick && onServer() ? Ticks.run(c, level, speed) : c.getSections();
     }
 
     public static void blockSet(BlockState old, LevelChunkSection s, int x, int y, int z, BlockState b) {
@@ -714,6 +801,9 @@ public final class Memo {
     public static boolean tickBehaviors(Brain<?> b, ServerLevel l, LivingEntity e) { return Minds.tickBehaviors(b, l, e); }
     public static void brainChanged(Object b) { Minds.brainChanged(b); }
     public static Object remember(Map<?, ?> m, Object k, Object v, Object brain) { return Minds.remember(m, k, v, brain); }
+//#if >=26.1
+    public static void slotSet(Object slot, Object value) { Minds.slotSet(slot, value); }
+//#endif
     public static boolean goals(GoalSelector g) { return Minds.goals(g); }
     public static boolean goalsRun(GoalSelector g, boolean every) { return Minds.goalsRun(g, every); }
     public static void goalRan(WrappedGoal g) { Minds.goalRan(g); }
@@ -722,6 +812,7 @@ public final class Memo {
 
     // ---- 装備：何も持っていない Mob は、6か所を見て回らない ----
 
+//#if <1.21.5
     static final class Bare {
         private final NonNullList<?>[] lists = new NonNullList<?>[4];
         private final int[] versions = new int[4];
@@ -733,49 +824,116 @@ public final class Memo {
             lists[i] = l;
             versions[i] = ((Count) l).tiny$get();
             if (l.getClass() != NonNullList.class) return false;
-            for (int k = 0; k < l.size(); k++) if (l.get(k) != ItemStack.f_41583_) return false;
+            for (int k = 0; k < l.size(); k++) if (l.get(k) != ItemStack.EMPTY) return false;
             return true;
         }
 
         /** 手にも体にも何も無いか */
         boolean now(Mob m) {
-            if (!same(0, m.f_21350_) || !same(1, m.f_21351_)) now = look(0, m.f_21350_) & look(1, m.f_21351_);
+            if (!same(0, m.handItems) || !same(1, m.armorItems)) now = look(0, m.handItems) & look(1, m.armorItems);
+            //#if >=1.20.5
+            return now && m.bodyArmorItem == ItemStack.EMPTY;
+//#else
             return now;
+//#endif
         }
 
         /** 前回プレイヤーに知らせた内容も、何も無いか */
         boolean sent(Mob m) {
-            if (!same(2, m.f_20946_) || !same(3, m.f_20947_)) sent = look(2, m.f_20946_) & look(3, m.f_20947_);
+            if (!same(2, m.lastHandItemStacks) || !same(3, m.lastArmorItemStacks)) sent = look(2, m.lastHandItemStacks) & look(3, m.lastArmorItemStacks);
+            //#if >=1.20.5
+            return sent && m.lastBodyItemStack == ItemStack.EMPTY;
+//#else
             return sent;
+//#endif
         }
     }
+//#else
+    static final class Bare {
+        private EntityEquipment had;
+        private int version;
+        /** sentKnown: 前回知らせた内容を調べたか。内容が変わるのは、変化が見つかった直後だけ */
+        private boolean now, sent, sentKnown;
+
+        boolean now(LivingEntity m) {
+            EntityEquipment q = m.equipment;
+            if (q != had || version != ((Count) q).tiny$get()) {
+                had = q;
+                version = ((Count) q).tiny$get();
+                now = q.getClass() == EntityEquipment.class && empty(q.items.values());
+            }
+            return now;
+        }
+
+        boolean sent(LivingEntity m) {
+            if (!sentKnown) {
+                sent = empty(m.lastEquipmentItems.values());
+                sentKnown = true;
+            }
+            return sent;
+        }
+
+        private static boolean empty(Iterable<ItemStack> all) {
+            for (ItemStack i : all) if (i != ItemStack.EMPTY) return false;
+            return true;
+        }
+    }
+//#endif
 
     private static boolean equipChecking;
 
+    /** 何も身につけていないと分かっているか */
+    private static boolean bare(LivingEntity e) {
+//#if <1.21.5
+        return e instanceof Mob m && !OWN_ITEMS.get(e.getClass()) && OfEntity.of(e).bare.now(m);
+//#else
+        return !OWN_ITEMS.get(e.getClass()) && OfEntity.of(e).bare.now(e);
+//#endif
+    }
+
     public static boolean equipmentSame(LivingEntity e) {
-        if (!On.equip || !(e instanceof Mob m) || OWN_ITEMS.get(e.getClass()) || !onServer()) return false;
-        Bare b = OfEntity.of(e).bare;
-        if (!b.now(m) || !b.sent(m)) return false;
+        if (!On.equip || !onServer() || !bare(e)) return false;
+//#if <1.21.5
+        if (!OfEntity.of(e).bare.sent((Mob) e)) return false;
+//#else
+        if (!OfEntity.of(e).bare.sent(e)) return false;
+//#endif
         if (!sample(EQUIP)) return true;
         equipChecking = true;
         return false;
     }
 
-    public static void equipmentChanges(Object changes) {
-        if (equipChecking && onServer()) {
+    public static void equipmentChanges(Object changes, LivingEntity e) {
+        if (!onServer()) return;
+//#if >=1.21.5
+        if (changes != null) OfEntity.of(e).bare.sentKnown = false;
+//#endif
+        if (equipChecking) {
             equipChecking = false;
             if (changes != null) mismatch(EQUIP, changes);
         }
     }
 
-    public static boolean noEnchantment(Enchantment x, LivingEntity e) {
-        if (!On.equip || !(e instanceof Mob m) || OWN_ITEMS.get(e.getClass()) || OWN_SLOTS.get(x.getClass()) || !onServer()) return false;
-        if (!OfEntity.of(e).bare.now(m)) return false;
-        if (sample(EQUIP) && !x.m_44684_(e).isEmpty()) {
-            mismatch(EQUIP, x);
+    /** 確認用: 全部の場所が本当に空か */
+    private static boolean reallyBare(LivingEntity e) {
+        for (EquipmentSlot s : EquipmentSlot.values()) if (!e.getItemBySlot(s).isEmpty()) return false;
+        return true;
+    }
+
+    public static boolean nothingOn(LivingEntity e) {
+        if (!On.equip || !onServer() || !bare(e)) return false;
+        if (sample(EQUIP) && !reallyBare(e)) {
+            mismatch(EQUIP, e);
             return false;
         }
         return true;
+    }
+
+    public static boolean noEnchantment(Object x, LivingEntity e) {
+//#if <1.21
+        if (!On.equip || OWN_SLOTS.get(x.getClass())) return false;
+//#endif
+        return nothingOn(e);
     }
 
     // ---- 壁の中にいるか：目のまわりが空気だけなら、調べ直さない ----
@@ -783,11 +941,11 @@ public final class Memo {
     private static boolean wallChecking;
 
     public static boolean notInWall(Entity e) {
-        if (!On.wall || e.f_19794_ || !onServer()) return false;
-        double w = e.f_19815_.f_20377_ * .8f / 2.0, x = e.m_20185_(), y = e.m_20188_(), z = e.m_20189_();
+        if (!On.wall || e.noPhysics || !onServer()) return false;
+        double w = e.dimensions.width() * .8f / 2.0, x = e.getX(), y = e.getEyeY(), z = e.getZ();
         int a = floor(x - w), b = floor(y - 1e-6 / 2.0), c = floor(z - w), d = floor(x + w), f = floor(y + 1e-6 / 2.0), g = floor(z + w);
         Stamp s = OfEntity.of(e).eyes;
-        if (!s.holds(a, b, c, d, f, g) && !s.record(e.m_9236_(), a, b, c, d, f, g, AIR)) return false;
+        if (!s.holds(a, b, c, d, f, g) && !s.record(e.level(), a, b, c, d, f, g, AIR)) return false;
         if (!sample(WALL)) return true;
         wallChecking = true;
         return false;
@@ -847,25 +1005,34 @@ public final class Memo {
         return v;
     }
 
+//#if <1.20.5
     // ---- 同期データ：番号で引ける配列に写しておく ----
 
     public static Object item(Object[] known, SynchedEntityData d, EntityDataAccessor<?> a) {
-        Object o = d.f_135345_.get(a.m_135015_());
+        Object o = d.itemsById.get(a.getId());
         if (o == null) return null;
-        int i = a.m_135015_();
+        int i = a.getId();
         if (known == null || known.length <= i) known = known == null ? new Object[(i | 7) + 1] : Arrays.copyOf(known, (i | 7) + 1);
         known[i] = o;
         ((Slot) d).tiny$set(known);
         return o;
     }
 
+//#endif
     // ---- Mod のクラスが、元の計算の前提を変えているか ----
+
+    /** 「クラス#メソッド」と書いた文字列は、読み込むときに、そのサーバーでの「名前+型」になる（Patcher.rename） */
+    private static boolean is(java.lang.reflect.Method m, String... names) {
+        for (String n : names)
+            if (n.startsWith(m.getName() + "(") && n.startsWith(java.lang.invoke.MethodType.methodType(void.class, m.getParameterTypes()).toMethodDescriptorString().replaceFirst("V$", ""), m.getName().length())) return true;
+        return false;
+    }
 
     /** c から base の手前までのどこかで、そのメソッドを作り直しているか。調べられないクラスは「作り直している」とみなす */
     private static boolean overrides(Class<?> c, Class<?> base, String... names) {
         try {
             for (Class<?> k = c; k != null && k != base; k = k.getSuperclass())
-                for (var m : k.getDeclaredMethods()) if (Arrays.asList(names).contains(m.getName())) return true;
+                for (var m : k.getDeclaredMethods()) if (is(m, names)) return true;
             return false;
         } catch (Throwable t) {
             return true;
@@ -878,18 +1045,27 @@ public final class Memo {
         };
     }
 
-    private static final ClassValue<Boolean> SOLID = overriding(Entity.class, "m_5829_");
-    private static final ClassValue<Boolean> PICKY = overriding(Entity.class, "m_7337_");
-    private static final ClassValue<Boolean> OWN_ITEMS = overriding(Mob.class, "m_6844_", "m_246525_");
-    private static final ClassValue<Boolean> OWN_SLOTS = overriding(Enchantment.class, "m_44684_");
-    private static final ClassValue<Boolean> STANDS_ON_FLUID = overriding(LivingEntity.class, "m_203441_");
+    private static final ClassValue<Boolean> SOLID = overriding(Entity.class, "net/minecraft/world/entity/Entity#canBeCollidedWith");
+    private static final ClassValue<Boolean> PICKY = overriding(Entity.class, "net/minecraft/world/entity/Entity#canCollideWith");
+//#if <1.21
+    private static final ClassValue<Boolean> OWN_SLOTS = overriding(Enchantment.class, "net/minecraft/world/item/enchantment/Enchantment#getSlotItems");
+//#endif
+//#if <1.21.5
+    private static final ClassValue<Boolean> OWN_ITEMS = overriding(Mob.class, "net/minecraft/world/entity/Mob#getItemBySlot", "net/minecraft/world/entity/LivingEntity#equipmentHasChanged");
+//#else
+    private static final ClassValue<Boolean> OWN_ITEMS = overriding(LivingEntity.class, "net/minecraft/world/entity/LivingEntity#getItemBySlot", "net/minecraft/world/entity/LivingEntity#equipmentHasChanged");
+//#endif
+    private static final ClassValue<Boolean> STANDS_ON_FLUID = overriding(LivingEntity.class, "net/minecraft/world/entity/LivingEntity#canStandOnFluid");
+
+    /** 公式のクラスか。Vanilla の難読化されたクラスには「.」が無い */
+    private static boolean official(Class<?> c) { return c.getName().indexOf('.') < 0 || c.getName().startsWith("net.minecraft."); }
 
     /** Mod のブロックは、当たり判定を計算するメソッドを持たないときだけ対象にする */
     private static final ClassValue<Boolean> VANILLA_SHAPE = new ClassValue<>() {
         @Override protected Boolean computeValue(Class<?> c) {
             try {
-                for (Class<?> k = c; k != null && !k.getName().startsWith("net.minecraft."); k = k.getSuperclass())
-                    for (var m : k.getDeclaredMethods()) if (m.getName().equals("m_5939_") || m.getName().equals("m_5940_")) return false;
+                for (Class<?> k = c; k != null && !official(k); k = k.getSuperclass())
+                    for (var m : k.getDeclaredMethods()) if (is(m, "net/minecraft/world/level/block/state/BlockBehaviour#getCollisionShape", "net/minecraft/world/level/block/state/BlockBehaviour#getShape")) return false;
                 return true;
             } catch (Throwable t) {
                 return false;

@@ -3,8 +3,10 @@ package tinymemo;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.*;
+import java.nio.charset.StandardCharsets;
 import java.util.function.Supplier;
 import org.objectweb.asm.*;
+import org.objectweb.asm.commons.*;
 import org.objectweb.asm.tree.*;
 
 /**
@@ -40,28 +42,50 @@ public final class Patcher {
         FEATURES.put("items", List.of("boxes", "entities"));
     }
 
-    /** クラス → 省略 → メソッド（"*" はクラス全体） → 指紋 */
-    private static final Map<String, Map<String, Map<String, String>>> GUARDS = new HashMap<>();
+    /** この版・この種類のサーバーでの名前。Patcher は Mojang の公開名で書き、ここで置き換える */
+    static Names names = new Names();
+
+    /** クラス（公開名） → 省略 → メソッド → 指紋。組み立てのときに、公式の中身から作る */
+    private static final Map<String, Map<String, Map<String, String>>> GUARDS = new LinkedHashMap<>();
+    /** 実際の名前 → 公開名 */
+    private static final Map<String, String> TARGETS = new LinkedHashMap<>();
     private static final Map<String, Integer> missing = new HashMap<>();
     private static final Set<String> broken = new HashSet<>(), passed = new HashSet<>(), enabled = new HashSet<>();
     private static final boolean PRINT = Boolean.getBoolean("tiny.memo.print");
+    private static List<String> runtime = List.of();
     private static Class<?> on;
     private static ClassLoader game;
+    /** 書き換え中のクラスの公開名 */
+    private static String self;
 
     private static native Class<?> define(ClassLoader loader, String name, byte[] code);
     /** loader の Minecraft モジュールから、後から足したクラスを見えるようにする */
     private static native boolean link(ClassLoader loader, String pkg, Module to);
 
-    /** 書き換え対象のクラス名（改行区切り） */
+    /** 書き換え対象のクラス名（改行区切り）。アプリが -Danyone.memo=版,種類 で伝えた組に対応していなければ null */
     public static String targets() throws IOException {
-        for (String line : new String(read("/guards.txt")).split("\n")) {
-            if (line.isBlank() || line.startsWith("#")) continue;
-            String[] f = line.trim().split(" ");
-            GUARDS.computeIfAbsent(f[1], k -> new LinkedHashMap<>()).computeIfAbsent(f[0], k -> new LinkedHashMap<>())
-                .put(f[2], f.length > 3 ? f[3] : "");
+        String[] env = System.getProperty("anyone.memo", "").split(",");
+        InputStream in = env.length < 2 ? null : Patcher.class.getResourceAsStream("/v/" + env[0] + "/" + env[1] + ".txt");
+        if (in == null) return null;
+        load(new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n"));
+        return String.join("\n", TARGETS.keySet());
+    }
+
+    /** 行の種類: n 名前の表、r 足すクラスの一覧、g 省略 クラス メソッド 指紋 */
+    static void load(String[] lines) throws IOException {
+        for (String l : lines) {
+            String[] f = l.split(" ");
+            switch (f[0]) {
+                case "n" -> names.read(new String(read("/n/" + f[1]), StandardCharsets.UTF_8).split("\n"));
+                case "r" -> runtime = List.of(new String(read("/r/" + f[1]), StandardCharsets.UTF_8).split("\n"));
+                case "g" -> GUARDS.computeIfAbsent(f[2], k -> new LinkedHashMap<>()).computeIfAbsent(f[1], k -> new LinkedHashMap<>()).put(f[3], f[4]);
+                default -> { }
+            }
         }
-        GUARDS.values().forEach(g -> g.keySet().forEach(f -> missing.merge(f, 1, Integer::sum)));
-        return String.join("\n", GUARDS.keySet());
+        GUARDS.forEach((c, g) -> {
+            TARGETS.put(names.cls(c), c);
+            g.keySet().forEach(f -> missing.merge(f, 1, Integer::sum));
+        });
     }
 
     private static byte[] read(String path) throws IOException {
@@ -72,46 +96,89 @@ public final class Patcher {
 
     /** 書き換えたクラスを返す。書き換えないなら null */
     public static synchronized byte[] transform(ClassLoader loader, String name, byte[] code) throws Exception {
-        Map<String, Map<String, String>> guards = GUARDS.remove(name);
+        String moj = TARGETS.get(name);
+        Map<String, Map<String, String>> guards = moj == null ? null : GUARDS.remove(moj);
         if (guards == null) return null;
-        ClassNode c = new ClassNode();
-        new ClassReader(code).accept(c, 0);
+        if (PRINT) {
+            java.nio.file.Path dump = java.nio.file.Path.of("memo-dump", moj + ".class");
+            java.nio.file.Files.createDirectories(dump.getParent());
+            java.nio.file.Files.write(dump, code);
+        }
         if (game == null) prepare(loader);
         if (loader != game) {
-            guards.keySet().forEach(f -> reject(f, name));
+            guards.keySet().forEach(f -> reject(f, moj + " が別の所にもある"));
             return null;
         }
-        boolean changed = false;
+        List<String> use = new ArrayList<>();
+        ClassNode c = parse(code);
         for (var e : guards.entrySet()) {
-            String feature = e.getKey(), diff = differs(c, feature, e.getValue());
-            if (diff != null) {
-                reject(feature, name + "." + diff);
-                continue;
-            }
-            changed |= patch(c, feature);
-            if (missing.merge(feature, -1, Integer::sum) == 0) passed.add(feature);
+            String diff = differs(c, moj, e.getKey(), e.getValue());
+            if (diff == null) use.add(e.getKey());
+            else reject(e.getKey(), simple(moj) + "." + diff + " が既知の内容と違う");
         }
-        byte[] out = null;
-        if (changed) {
-            ClassWriter w = new ClassWriter(ClassWriter.COMPUTE_MAXS);
-            c.accept(w);
-            out = w.toByteArray();
-        }
+        byte[] out = patch(moj, code, use);
+        for (String f : use) if (missing.merge(f, -1, Integer::sum) == 0) passed.add(f);
         enable();
         return out;
     }
 
+    /** 組み立て用 */
+    public static void use(Names n) { names = n; }
+    public static String print(String moj, byte[] code, String method) {
+        self = moj;
+        return fingerprint(parse(code), method);
+    }
+
+    private static ClassNode parse(byte[] code) {
+        ClassNode c = new ClassNode();
+        new ClassReader(code).accept(c, 0);
+        return c;
+    }
+
+    /** use の省略を組み込む。うまくいかない省略は use から外し、元のクラスからやり直す */
+    public static byte[] patch(String moj, byte[] code, List<String> use) {
+        again:
+        while (!use.isEmpty()) {
+            ClassNode c = parse(code);
+            self = moj;
+            boolean changed = false;
+            for (String f : FEATURES.keySet()) if (use.contains(f)) {
+                try {
+                    changed |= patch(c, f);
+                } catch (RuntimeException e) {
+                    reject(f, simple(moj) + " " + e);
+                    use.remove(f);
+                    continue again;
+                }
+            }
+            if (!changed) return null;
+            ClassWriter w = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+            c.accept(w);
+            return w.toByteArray();
+        }
+        return null;
+    }
+
     private static void prepare(ClassLoader loader) throws Exception {
-        for (String n : new String(read("/runtime.txt")).split("\n")) {
-            Class<?> k = define(loader, n, read("/runtime/" + n + ".class"));
-            if (n.endsWith("/On")) on = k;
+        for (String line : runtime) {
+            String[] n = line.split(" ");
+            Class<?> k = define(loader, n[0], rename(read("/k/" + n[1]), names));
+            if (n[0].endsWith("/On")) on = k;
         }
         if (!link(loader, "net/minecraft/world/level", on.getModule())) throw new IllegalStateException("module");
         game = loader;
     }
 
+    /** 実際の名前から、公開名 */
+    private static String publicName(String real) {
+        for (String c : List.of("net/minecraft/world/level/chunk/status/ChunkStatus", "net/minecraft/world/level/chunk/ChunkStatus")) if (names.cls(c).equals(real)) return c;
+        throw new NoSuchElementException(real);
+    }
+
+    private static String simple(String c) { return c.substring(c.lastIndexOf('/') + 1); }
+
     private static void reject(String feature, String why) {
-        if (broken.add(feature)) say(feature + " は使わない（" + why + " が既知の内容と違う）");
+        if (broken.add(feature)) say(feature + " は使わない（" + why + "）");
     }
 
     private static void enable() throws Exception {
@@ -130,28 +197,66 @@ public final class Patcher {
         System.out.println("[App] memo: " + s);
     }
 
+    /** 公開名で書かれた足すクラスを、このサーバーの名前に置き換える */
+    public static byte[] rename(byte[] code, Names n) {
+        if (n.plain() && !n.recording()) return code;
+        ClassNode c = parse(code);
+        for (MethodNode m : c.methods) for (AbstractInsnNode i : m.instructions) {
+            if (i instanceof InvokeDynamicInsnNode v && v.bsmArgs.length > 0 && v.bsmArgs[0] instanceof Type t && t.getSort() == Type.METHOD)
+                v.name = n.method(Type.getReturnType(v.desc).getInternalName(), v.name, t.getDescriptor());
+            // 「クラス#メソッド」と書いた文字列は、実際の「名前+型」にする
+            if (i instanceof LdcInsnNode v && v.cst instanceof String s && s.startsWith("net/minecraft/") && s.indexOf('#') > 0) {
+                String[] f = s.split("#"), r = n.find(f[0], f[1]);
+                v.cst = r[0] + (r[1] == null ? "" : r[1]);
+            }
+        }
+        ClassWriter w = new ClassWriter(0);
+        c.accept(new ClassRemapper(w, new Remapper() {
+            @Override public String map(String k) { return n.cls(k); }
+            @Override public String mapFieldName(String o, String f, String d) { return n.field(o, f); }
+            @Override public String mapMethodName(String o, String m, String d) { return m.startsWith("<") || o.startsWith("[") ? m : n.method(o, m, d); }
+            @Override public String mapInvokeDynamicMethodName(String m, String d) { return m; }
+        }));
+        return w.toByteArray();
+    }
+
     // ---- 指紋 ----
 
-    private static String differs(ClassNode c, String feature, Map<String, String> want) {
+    private static String differs(ClassNode c, String moj, String feature, Map<String, String> want) {
+        self = moj;
         String bad = null;
         for (var e : want.entrySet()) {
             String has = fingerprint(c, e.getKey());
-            if (PRINT) say("guard " + feature + " " + c.name + " " + e.getKey() + " " + has);
+            if (PRINT) say("guard " + feature + " " + moj + " " + e.getKey() + " " + has);
             boolean ok = e.getValue().equals("-") ? !has.equals("none") : List.of(e.getValue().split(",")).contains(has);
-            if (!ok && bad == null) bad = e.getKey() + " " + has;
+            if (!ok && bad == null) bad = e.getKey();
         }
         return PRINT ? null : bad;
     }
 
-    private static String fingerprint(ClassNode c, String method) {
+    static String fingerprint(ClassNode c, String method) {
         if (method.equals("writers")) return writers(c) == null ? "none" : "ok";
         List<String> all = new ArrayList<>();
-        for (MethodNode m : c.methods) if (method.equals("*") || method.equals(m.name) || method.equals(m.name + m.desc)) all.add(text(m));
+        if (method.equals("*")) for (MethodNode m : c.methods) all.add(text(m));
+        else for (String n : method.split("\\|")) if (all.isEmpty()) {
+            // 「@名前」は、それを呼んでいるメソッド（名前の決まらないラムダ）
+            if (n.startsWith("@")) for (MethodNode m : c.methods) { if (calls(m, n.substring(1))) all.add(text(m)); }
+            else {
+                String[] f = names.find(self, n);
+                for (MethodNode m : c.methods) if (f[0].equals(m.name) && (f[1] == null ? (m.access & Opcodes.ACC_BRIDGE) == 0 : f[1].equals(m.desc))) all.add(text(m));
+            }
+        }
         if (all.isEmpty()) return "none";
         Collections.sort(all);
         long h = 0xcbf29ce484222325L;
         for (String s : all) for (int i = 0; i < s.length(); i++) h = (h ^ s.charAt(i)) * 0x100000001b3L;
         return Long.toHexString(h);
+    }
+
+    private static boolean calls(MethodNode m, String n) {
+        String name = names.find(self, n)[0];
+        for (AbstractInsnNode i : m.instructions) if (i instanceof MethodInsnNode v && v.name.equals(name)) return true;
+        return false;
     }
 
     /** 行番号やフレームを除いた、命令の並び */
@@ -184,24 +289,38 @@ public final class Patcher {
         return b.toString().replaceAll("\\$[a-z]{3}\\d{3}\\$", "\\$");
     }
 
-    private static final String BITS = "net/minecraft/util/BitStorage", DATA = "Lnet/minecraft/world/level/chunk/PalettedContainer$Data;";
+    private static final String BIT = "net/minecraft/util/BitStorage", CONTAINER = "net/minecraft/world/level/chunk/PalettedContainer";
 
     /** 区画の中身を書き換えるメソッド（Mod が足したものも含む）。中身を外に渡すメソッドが足されていれば、追い切れないので null */
     private static List<MethodNode> writers(ClassNode c) {
+        String bits = names.cls(BIT), data = names.desc("L" + CONTAINER + "$Data;");
         List<MethodNode> all = new ArrayList<>();
         for (MethodNode m : c.methods) {
-            boolean leaks = m.desc.endsWith(")" + DATA) || m.desc.endsWith(")L" + BITS + ";");
-            if (leaks && !m.name.equals("m_188051_")) return null;
+            boolean leaks = m.desc.endsWith(")" + data) || m.desc.endsWith(")L" + bits + ";");
+            if (leaks && !is(m, CONTAINER, "createOrReuseData")) return null;
             if ((m.access & Opcodes.ACC_STATIC) != 0 || m.name.equals("<init>")) continue;
             for (AbstractInsnNode i : m.instructions) {
-                if (i instanceof FieldInsnNode f && f.getOpcode() == Opcodes.PUTFIELD && f.desc.equals(DATA)
-                    || i instanceof MethodInsnNode v && v.owner.equals(BITS) && (v.name.equals("m_13516_") || v.name.equals("m_13524_"))) {
+                if (i instanceof FieldInsnNode f && f.getOpcode() == Opcodes.PUTFIELD && f.desc.equals(data) || is(i, BIT, "set") || is(i, BIT, "getAndSet")) {
                     all.add(m);
                     break;
                 }
             }
         }
-        return all.stream().map(m -> m.name).toList().containsAll(List.of("m_63096_", "m_63132_", "m_63118_")) ? all : null;
+        for (String n : List.of("getAndSet(ILjava/lang/Object;)Ljava/lang/Object;", "set(ILjava/lang/Object;)V", "read~FriendlyByteBuf"))
+            if (all.stream().noneMatch(m -> is(m, CONTAINER, n))) return null;
+        return all;
+    }
+
+    private static boolean is(MethodNode m, String owner, String name) {
+        String[] f = names.find(owner, name);
+        return f[0].equals(m.name) && (f[1] == null || f[1].equals(m.desc));
+    }
+
+    /** owner.name の呼び出しか */
+    private static boolean is(AbstractInsnNode i, String owner, String name) {
+        if (!(i instanceof MethodInsnNode v) || !v.owner.equals(names.cls(owner))) return false;
+        String[] f = names.find(owner, name);
+        return f[0].equals(v.name) && (f[1] == null || f[1].equals(v.desc));
     }
 
     private static int at(MethodNode m, AbstractInsnNode to) {
@@ -212,42 +331,65 @@ public final class Patcher {
 
     // ---- 書き換え ----
 
-    private static final String ENTITY = "net/minecraft/world/entity/Entity", LEVEL = "net/minecraft/world/level/Level",
+    private static final String LIVING = "net/minecraft/world/entity/LivingEntity", ENTITY = "net/minecraft/world/entity/Entity", LEVEL = "net/minecraft/world/level/Level",
         AABB = "net/minecraft/world/phys/AABB", VEC = "net/minecraft/world/phys/Vec3", CHUNK = "net/minecraft/world/level/chunk/LevelChunk",
         POS = "net/minecraft/core/BlockPos", STATE = "net/minecraft/world/level/block/state/BlockState";
-    private static final String FLUID = "updateFluidHeightAndDoFluidPushing(Ljava/util/function/Predicate;)V";
+    private static final String CHUNK_AT = "getChunk~int,int,ChunkStatus,boolean", FLUID_FORGE = "updateFluidHeightAndDoFluidPushing(Ljava/util/function/Predicate;)V|updateFluidHeightAndDoFluidPushing()V|updateFluidHeightAndDoFluidPushing(Z)V", FLUID = "updateFluidHeightAndDoFluidPushing";
 
     private static boolean patch(ClassNode c, String feature) {
-        String simple = c.name.substring(c.name.lastIndexOf('/') + 1);
-        switch (feature + " " + simple) {
+        switch (feature + " " + simple(self)) {
             case "ver PalettedContainer" -> {
                 count(c);
                 for (MethodNode m : writers(c)) m.instructions.insert(bump(c));
             }
             case "ver LevelChunkSection" -> slot(c);
-            case "ver LevelChunk" -> method(c, "m_62913_").instructions.insert(call("chunkLoaded", "()V"));
-            case "ver MinecraftServer" -> method(c, "m_130011_").instructions.insert(call("serverThread", "()V"));
+            case "ver LevelChunk" -> method(c, "setLoaded").instructions.insert(call("chunkLoaded", "()V"));
+            case "ver MinecraftServer" -> method(c, "runServer").instructions.insert(call("serverThread", "()V"));
             case "fluid Entity" -> {
                 slot(c);
-                MethodNode m = method(c, FLUID);
-                LabelNode go = new LabelNode();
+                open(c);
+                if (find(c, "updateFluidInteraction") != null) break; // 26.1 から。EntityFluidInteraction の方に足す
+                MethodNode m = find(c, FLUID_FORGE);
                 String map = "Lit/unimi/dsi/fastutil/objects/Object2DoubleMap;";
-                InsnList i = self(c, "f_19853_", "L" + LEVEL + ";", "f_19828_", "L" + AABB + ";", "forgeFluidTypeHeight", map);
-                i.add(call("dry", "(L" + ENTITY + ";L" + LEVEL + ";L" + AABB + ";" + map + ")Z"));
-                i.add(new JumpInsnNode(Opcodes.IFEQ, go));
-                i.add(new InsnNode(Opcodes.RETURN));
-                i.add(go);
-                i.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
-                before(m, Opcodes.RETURN, () -> {
-                    InsnList r = self(c, "forgeFluidTypeHeight", map);
-                    r.add(call("dryCheck", "(L" + ENTITY + ";" + map + ")V"));
+                if (m == null) {
+                    MethodNode w = wrap(c, method(c, FLUID), "tiny$fluid");
+                    w.instructions.add(new InsnNode(Opcodes.DUP));
+                    w.instructions.add(vars(Opcodes.ALOAD, 0));
+                    w.instructions.add(call("dryCheck", "(ZL" + ENTITY + ";)V"));
+                    w.instructions.add(new InsnNode(Opcodes.IRETURN));
+                    InsnList i = vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 1);
+                    i.add(call("dry", "(L" + ENTITY + ";Ljava/lang/Object;)Z"));
+                    w.instructions.insert(ifTrue(i, new InsnNode(Opcodes.ICONST_0), new InsnNode(Opcodes.IRETURN)));
+                    break;
+                }
+                // Forge が足したフィールドなので、名前は変わらない
+                Supplier<InsnList> heights = () -> {
+                    InsnList r = vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 0);
+                    r.add(new FieldInsnNode(Opcodes.GETFIELD, c.name, "forgeFluidTypeHeight", map));
                     return r;
-                });
-                m.instructions.insert(i);
+                };
+                m = wrap(c, m, "tiny$fluid");
+                m.instructions.add(heights.get());
+                m.instructions.add(call("dryCheck", "(L" + ENTITY + ";" + map + ")V"));
+                m.instructions.add(new InsnNode(Opcodes.RETURN));
+                InsnList i = heights.get();
+                i.add(call("dry", "(L" + ENTITY + ";" + map + ")Z"));
+                m.instructions.insert(orReturn(i));
+            }
+            case "fluid EntityFluidInteraction" -> {
+                int n = 0; // NeoForge は update が2つあり、片方がもう片方を呼ぶだけ
+                for (MethodNode m : c.methods) if (m.name.equals("update")) for (AbstractInsnNode i : m.instructions.toArray()) if (is(i, self, "hasFluidAndLoaded")) {
+                    method(c, "hasFluidAndLoaded").access = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
+                    c.access |= Opcodes.ACC_PUBLIC;
+                    m.instructions.insertBefore(i, new VarInsnNode(Opcodes.ALOAD, 1));
+                    m.instructions.set(i, call("fluidNear", "(L" + LEVEL + ";IIIIIIL" + ENTITY + ";)Z"));
+                    n++;
+                }
+                if (n != 1) throw new NoSuchElementException("hasFluidAndLoaded " + n);
             }
             case "collide Entity" -> {
                 slot(c);
-                MethodNode m = method(c, "m_198894_");
+                MethodNode m = method(c, "collideBoundingBox~Entity,Vec3,AABB,Level,List");
                 LabelNode go = new LabelNode();
                 InsnList i = new InsnList();
                 for (int a = 0; a < 5; a++) i.add(new VarInsnNode(Opcodes.ALOAD, a));
@@ -256,7 +398,7 @@ public final class Patcher {
                 i.add(new JumpInsnNode(Opcodes.IFNULL, go));
                 i.add(new InsnNode(Opcodes.ARETURN));
                 i.add(go);
-                i.add(new FrameNode(Opcodes.F_SAME1, 0, null, 1, new Object[]{VEC}));
+                i.add(new FrameNode(Opcodes.F_SAME1, 0, null, 1, new Object[]{names.cls(VEC)}));
                 i.add(new InsnNode(Opcodes.POP));
                 before(m, Opcodes.ARETURN, () -> {
                     InsnList r = new InsnList();
@@ -266,7 +408,7 @@ public final class Patcher {
                 });
                 m.instructions.insert(i);
             }
-            case "entities Entity" -> redirect(method(c, "m_20272_"), LEVEL, "m_183134_", "noneSolid", false);
+            case "entities Entity" -> redirect(method(c, "collide"), LEVEL, "getEntityCollisions", "noneSolid", false);
             case "entities EntitySection" -> {
                 count(c);
                 String arg = "(L" + COUNT + ";Ljava/lang/Object;";
@@ -274,47 +416,62 @@ public final class Patcher {
                 i.add(new VarInsnNode(Opcodes.ALOAD, 0));
                 i.add(new VarInsnNode(Opcodes.ALOAD, 1));
                 i.add(call("added", arg + ")V"));
-                method(c, "m_188346_").instructions.insert(i);
-                before(method(c, "m_188355_"), Opcodes.IRETURN, () -> {
-                    InsnList r = new InsnList();
-                    r.add(new InsnNode(Opcodes.DUP));
-                    r.add(new VarInsnNode(Opcodes.ALOAD, 0));
-                    r.add(new VarInsnNode(Opcodes.ALOAD, 1));
-                    r.add(call("removed", "(ZL" + COUNT + ";Ljava/lang/Object;)V"));
-                    return r;
-                });
+                method(c, "add").instructions.insert(i);
+                i = wrap(c, method(c, "remove"), "tiny$removeSolid").instructions;
+                i.add(new InsnNode(Opcodes.DUP));
+                i.add(vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 1));
+                i.add(call("removed", "(ZL" + COUNT + ";Ljava/lang/Object;)V"));
+                i.add(new InsnNode(Opcodes.IRETURN));
             }
             case "entities Level" -> {
                 MethodNode m = accessor(c, "tinymemo/Accessors$Entities", "tiny$entities", "()Ljava/lang/Object;");
                 m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
-                m.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, c.name, "m_142646_", "()Lnet/minecraft/world/level/entity/LevelEntityGetter;", false));
+                m.instructions.add(invoke(Opcodes.INVOKEVIRTUAL, self, "getEntities", "()Lnet/minecraft/world/level/entity/LevelEntityGetter;"));
                 m.instructions.add(new InsnNode(Opcodes.ARETURN));
+                // 分かれた体（エンダードラゴンや、Mod の大きな敵）は、Forge と NeoForge では別に管理される。1つでもいれば元の検索に任せる
+                MethodInsnNode parts = null;
+                for (MethodNode x : c.methods) for (AbstractInsnNode i : x.instructions.toArray())
+                    if (i instanceof MethodInsnNode v && (v.name.equals("getPartEntities") || v.name.equals("dragonParts")) && v.desc.equals("()Ljava/util/Collection;") && v.owner.equals(c.name)) parts = v;
+                m = accessor(c, "tinymemo/Accessors$Entities", "tiny$whole", "()Z");
+                if (parts == null) m.instructions.add(new InsnNode(Opcodes.ICONST_1));
+                else {
+                    m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    m.instructions.add(new MethodInsnNode(parts.getOpcode(), parts.owner, parts.name, parts.desc, parts.itf));
+                    m.instructions.add(new MethodInsnNode(Opcodes.INVOKEINTERFACE, "java/util/Collection", "isEmpty", "()Z", true));
+                }
+                m.instructions.add(new InsnNode(Opcodes.IRETURN));
             }
             case "entities LevelEntityGetterAdapter" -> {
                 MethodNode m = accessor(c, "tinymemo/Accessors$Sections", "tiny$sections", "()Ljava/lang/Object;");
-                m.instructions.add(own(c, "f_156941_", "Lnet/minecraft/world/level/entity/EntitySectionStorage;"));
+                m.instructions.add(own(c, "sectionStorage", "Lnet/minecraft/world/level/entity/EntitySectionStorage;"));
                 m.instructions.add(new InsnNode(Opcodes.ARETURN));
             }
             case "blockentity LevelChunk$BoundTickingBlockEntity" -> {
                 slot(c);
-                redirect(method(c, "m_142224_"), CHUNK, "m_8055_", "tickerState", true);
-                redirect(method(c, "m_142224_"), "net/minecraft/world/level/block/entity/BlockEntityType", "m_155262_", "tickerValid", true);
+                redirect(method(c, "tick"), CHUNK, "getBlockState", "tickerState", true);
+                redirect(method(c, "tick"), "net/minecraft/world/level/block/entity/BlockEntityType", "isValid", "tickerValid", true);
             }
             case "poi SectionStorage" -> {
                 slot(c);
-                for (String n : List.of("m_63827_", "m_63801_"))
+                for (String n : List.of("getOrCreate", "unpackChunk~ChunkPos,PackedChunk|readColumn~ChunkPos,RegistryOps,CompoundTag|readColumn~ChunkPos,DynamicOps,Object"))
                     redirect(method(c, n), "it/unimi/dsi/fastutil/longs/Long2ObjectMap", "put", "poiPut", true);
+                // NeoForge は、使い終わったチャンクの分を捨てる
+                for (MethodNode x : c.methods) for (AbstractInsnNode i : x.instructions.toArray())
+                    if (i instanceof MethodInsnNode v && (v.owner + "." + v.name + v.desc).equals("it/unimi/dsi/fastutil/longs/Long2ObjectMap.remove(J)Ljava/lang/Object;") && (x.access & Opcodes.ACC_STATIC) == 0) {
+                        x.instructions.insertBefore(v, new VarInsnNode(Opcodes.ALOAD, 0));
+                        x.instructions.set(v, call("poiRemove", "(Lit/unimi/dsi/fastutil/longs/Long2ObjectMap;JLjava/lang/Object;)Ljava/lang/Object;"));
+                    }
                 MethodNode m = accessor(c, "tinymemo/Accessors$Poi", "tiny$load", "(J)Ljava/util/Optional;");
                 m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
                 m.instructions.add(new VarInsnNode(Opcodes.LLOAD, 1));
-                m.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, c.name, "m_63823_", "(J)Ljava/util/Optional;", false));
+                m.instructions.add(invoke(Opcodes.INVOKEVIRTUAL, self, "getOrLoad", "(J)Ljava/util/Optional;"));
                 m.instructions.add(new InsnNode(Opcodes.ARETURN));
                 m = accessor(c, "tinymemo/Accessors$Poi", "tiny$height", "()Ljava/lang/Object;");
-                m.instructions.add(own(c, "f_156618_", "Lnet/minecraft/world/level/LevelHeightAccessor;"));
+                m.instructions.add(own(c, "levelHeightAccessor", "Lnet/minecraft/world/level/LevelHeightAccessor;"));
                 m.instructions.add(new InsnNode(Opcodes.ARETURN));
             }
             case "poi PoiManager" -> {
-                MethodNode m = method(c, "m_27117_");
+                MethodNode m = method(c, "getInChunk");
                 LabelNode go = new LabelNode();
                 InsnList i = new InsnList();
                 for (int a = 0; a < 4; a++) i.add(new VarInsnNode(Opcodes.ALOAD, a));
@@ -327,28 +484,37 @@ public final class Patcher {
                 i.add(new InsnNode(Opcodes.POP));
                 m.instructions.insert(i);
             }
-            case "spawn LocalMobCapCalculator" -> open(c);
+            case "spawn LocalMobCapCalculator", "spawn MobSpawnSettings" -> open(c);
             case "spawn ChunkMap" -> slot(c);
-            case "spawn ChunkHolder" -> method(c, "m_143003_").instructions.insert(call("holdersChanged", "()V"));
+            case "spawn ChunkHolder" -> method(c, "updateFutures").instructions.insert(call("holdersChanged", "()V"));
             case "spawn NaturalSpawner" -> {
-                MethodNode m = method(c, "m_186524_");
-                redirect(m, "net/minecraft/world/level/NaturalSpawner$ChunkGetter", "m_47103_", "spawnChunk", false);
+                MethodNode m = method(c, "createState");
+                redirect(m, "net/minecraft/world/level/NaturalSpawner$ChunkGetter", "query", "spawnChunk", false);
                 InsnList start = vars(Opcodes.ALOAD, 3);
                 start.add(call("spawnReset", "(Lnet/minecraft/world/level/LocalMobCapCalculator;)V"));
                 m.instructions.insert(start);
-                MethodNode each = method(c, "m_274265_");
-                for (AbstractInsnNode i : each.instructions.toArray()) if (i instanceof MethodInsnNode v && v.name.equals("m_47095_")) {
-                    each.instructions.insertBefore(v, new VarInsnNode(Opcodes.ALOAD, 1));
-                    each.instructions.set(v, call("spawnBiome", v.desc.replace(")", "L" + ENTITY + ";)")));
+                if (find(c, "getRoughBiome") == null) break; // 26.3 からは、湧く種類がバイオームだけで決まらない
+                // 足元のバイオームを調べるラムダ（名前は決まっていない）。どの種類のエンティティかも渡す
+                String entity = names.cls(ENTITY);
+                for (MethodNode each : c.methods) {
+                    int at = (each.access & Opcodes.ACC_STATIC) != 0 ? 0 : 1, who = -1;
+                    for (Type t : Type.getArgumentTypes(each.desc)) {
+                        if (t.getSort() == Type.OBJECT && t.getInternalName().equals(entity)) who = at;
+                        at += t.getSize();
+                    }
+                    if (who >= 0) for (AbstractInsnNode i : each.instructions.toArray()) if (is(i, self, "getRoughBiome")) {
+                        each.instructions.insertBefore(i, new VarInsnNode(Opcodes.ALOAD, who));
+                        each.instructions.set(i, call("spawnBiome", ((MethodInsnNode) i).desc.replace(")", "L" + ENTITY + ";)")));
+                    }
                 }
-                open(c, "m_47095_");
+                open(c, "getRoughBiome");
             }
             case "sync SynchedEntityData" -> {
                 // 項目の表はコンストラクタ内の define でしか増えないので、読むたびの鍵は要らない。一度引いたものは配列から返す
                 open(c);
                 slot(c);
-                String item = c.name + "$DataItem";
-                MethodNode m = method(c, "m_135379_");
+                String item = names.cls(self + "$DataItem");
+                MethodNode m = method(c, "getItem");
                 m.tryCatchBlocks.clear();
                 if (m.localVariables != null) m.localVariables.clear();
                 InsnList i = m.instructions;
@@ -384,23 +550,17 @@ public final class Patcher {
             case "tick LevelChunk" -> slot(c);
             case "tick LevelChunkSection" -> {
                 slot(c);
-                // return の所では this や引数がもう使えないことがあるので、元の処理を別の名前にして外から包む
-                MethodNode m = method(c, "m_62991_"), w = new MethodNode(m.access, m.name, m.desc, null, null);
-                m.name = "tiny$" + m.name;
-                m.access = Opcodes.ACC_PRIVATE;
-                InsnList i = w.instructions;
-                i.add(vars(Opcodes.ALOAD, 0, Opcodes.ILOAD, 1, Opcodes.ILOAD, 2, Opcodes.ILOAD, 3, Opcodes.ALOAD, 4, Opcodes.ILOAD, 5));
-                i.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, c.name, m.name, m.desc, false));
+                InsnList i = wrap(c, method(c, "setBlockState~int,int,int,BlockState,boolean"), "tiny$put").instructions;
                 i.add(new InsnNode(Opcodes.DUP));
                 i.add(vars(Opcodes.ALOAD, 0, Opcodes.ILOAD, 1, Opcodes.ILOAD, 2, Opcodes.ILOAD, 3, Opcodes.ALOAD, 4));
                 i.add(call("blockSet", "(L" + STATE + ";L" + c.name + ";IIIL" + STATE + ";)V"));
                 i.add(new InsnNode(Opcodes.ARETURN));
-                c.methods.add(w);
             }
             case "tick ServerLevel" -> {
                 int n = 0;
-                MethodNode m = method(c, "m_8714_");
-                for (AbstractInsnNode i : m.instructions.toArray()) if (i instanceof MethodInsnNode v && v.name.equals("m_7103_")) {
+                MethodNode m = method(c, "tickChunk");
+                for (AbstractInsnNode i : m.instructions.toArray()) if (is(i, CHUNK, "getSections")) {
+                    MethodInsnNode v = (MethodInsnNode) i;
                     m.instructions.insertBefore(v, vars(Opcodes.ALOAD, 0, Opcodes.ILOAD, 2));
                     m.instructions.set(v, call("randomTicks", "(L" + CHUNK + ";L" + c.name + ";I)[Lnet/minecraft/world/level/chunk/LevelChunkSection;"));
                     n++;
@@ -410,25 +570,23 @@ public final class Patcher {
             case "chunks ServerChunkCache" -> {
                 open(c);
                 slot(c);
-                method(c, "m_8488_").instructions.insert(on0("chunksCleared", "Ljava/lang/Object;"));
+                method(c, "clearCache").instructions.insert(on0("chunksCleared", "Ljava/lang/Object;"));
                 InsnList has = vars(Opcodes.ALOAD, 0, Opcodes.ILOAD, 1, Opcodes.ILOAD, 2);
                 has.add(call("loaded", "(L" + c.name + ";II)Z"));
-                method(c, "m_5563_").instructions.insert(ifTrue(has, new InsnNode(Opcodes.ICONST_1), new InsnNode(Opcodes.IRETURN)));
-                String status = "net/minecraft/world/level/chunk/ChunkStatus";
-                for (String n : List.of("m_7587_", "m_7131_")) {
-                    MethodNode m = method(c, n);
+                method(c, "hasChunk").instructions.insert(ifTrue(has, new InsnNode(Opcodes.ICONST_1), new InsnNode(Opcodes.IRETURN)));
+                String at = names.find(self, CHUNK_AT)[1];
+                String status = publicName(Type.getArgumentTypes(at)[2].getInternalName());
+                for (String n : List.of(CHUNK_AT, "getChunkNow")) {
+                    MethodNode m = wrap(c, method(c, n), n.equals(CHUNK_AT) ? "tiny$getChunk" : "tiny$getChunkNow");
                     Supplier<InsnList> args = () -> {
                         InsnList r = vars(Opcodes.ALOAD, 0, Opcodes.ILOAD, 1, Opcodes.ILOAD, 2);
-                        r.add(n.equals("m_7587_") ? new VarInsnNode(Opcodes.ALOAD, 3) : new FieldInsnNode(Opcodes.GETSTATIC, status, "f_62326_", "L" + status + ";"));
+                        r.add(n.equals(CHUNK_AT) ? new VarInsnNode(Opcodes.ALOAD, 3) : new FieldInsnNode(Opcodes.GETSTATIC, names.cls(status), names.field(status, "FULL"), names.desc("L" + status + ";")));
                         return r;
                     };
-                    before(m, Opcodes.ARETURN, () -> {
-                        InsnList r = new InsnList();
-                        r.add(new InsnNode(Opcodes.DUP));
-                        r.add(args.get());
-                        r.add(call("chunkFound", "(Lnet/minecraft/world/level/chunk/ChunkAccess;L" + c.name + ";IIL" + status + ";)V"));
-                        return r;
-                    });
+                    m.instructions.add(new InsnNode(Opcodes.DUP));
+                    m.instructions.add(args.get());
+                    m.instructions.add(call("chunkFound", "(Lnet/minecraft/world/level/chunk/ChunkAccess;L" + c.name + ";IIL" + status + ";)V"));
+                    m.instructions.add(new InsnNode(Opcodes.ARETURN));
                     InsnList i = args.get();
                     i.add(call("chunk", "(L" + c.name + ";IIL" + status + ";)L" + CHUNK + ";"));
                     m.instructions.insert(orElse(i, CHUNK));
@@ -437,11 +595,14 @@ public final class Patcher {
             case "brain Brain" -> {
                 open(c);
                 slot(c);
+                // 26.1 からは、記憶の1つ1つが MemorySlot を持つ
+                boolean slots = c.methods.stream().anyMatch(m -> is(m, self, "registerMemory"));
                 for (MethodNode m : c.methods) for (AbstractInsnNode i : m.instructions.toArray()) {
-                    if (!(i instanceof MethodInsnNode v) || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+                    // 自分を返すメソッド（copyWithoutBehaviors）は、新しく作った方に書いている
+                    if (!(i instanceof MethodInsnNode v) || (m.access & Opcodes.ACC_STATIC) != 0 || m.desc.endsWith(")L" + c.name + ";")) continue;
                     boolean init = m.name.equals("<init>");
                     String call = v.owner + "." + v.name;
-                    if (call.equals("java/util/Map.put") && !init) {
+                    if (call.equals("java/util/Map.put") && !init && !slots) {
                         // 変わるのが memories のときだけ数える（ほかの表は型で見分けられないので、多めに数える。害はない）
                         m.instructions.insertBefore(v, new VarInsnNode(Opcodes.ALOAD, 0));
                         m.instructions.set(v, call("remember", "(Ljava/util/Map;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"));
@@ -450,41 +611,47 @@ public final class Patcher {
                     }
                 }
                 String args = "(L" + c.name + ";Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/LivingEntity;)Z";
-                for (var e : Map.of("m_21957_", "startBehaviors", "m_21963_", "tickBehaviors").entrySet()) {
+                for (var e : Map.of("startEachNonRunningBehavior", "startBehaviors", "tickEachRunningBehavior", "tickBehaviors").entrySet()) {
                     InsnList i = vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 1, Opcodes.ALOAD, 2);
                     i.add(call(e.getValue(), args));
                     MethodNode m = method(c, e.getKey());
                     m.instructions.insert(orReturn(i));
                 }
             }
-            case "brain Behavior" -> open(c, "m_22543_");
+            case "brain MemorySlot" -> {
+                slot(c);
+                InsnList i = vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 1);
+                i.add(call("slotSet", "(Ljava/lang/Object;Ljava/lang/Object;)V"));
+                method(c, "set~Object,long").instructions.insert(i);
+                i = vars(Opcodes.ALOAD, 0);
+                i.add(new InsnNode(Opcodes.ACONST_NULL));
+                i.add(call("slotSet", "(Ljava/lang/Object;Ljava/lang/Object;)V"));
+                method(c, "clear").instructions.insert(i);
+            }
+            case "brain Behavior" -> open(c, "hasRequiredMemories");
             case "goals GoalSelector" -> {
                 open(c);
-                MethodNode m = method(c, "m_25373_");
+                MethodNode m = method(c, "tick");
                 InsnList i = vars(Opcodes.ALOAD, 0);
                 i.add(call("goals", "(L" + c.name + ";)Z"));
                 m.instructions.insert(orReturn(i));
                 i = vars(Opcodes.ALOAD, 0, Opcodes.ILOAD, 1);
                 i.add(call("goalsRun", "(L" + c.name + ";Z)Z"));
-                method(c, "m_186081_").instructions.insert(orReturn(i));
-                before(method(c, "<init>"), Opcodes.RETURN, () -> {
-                    InsnList r = vars(Opcodes.ALOAD, 0);
-                    r.add(own(c, "f_25345_", "Ljava/util/Set;"));
-                    r.add(call("goalSet", "(Ljava/util/Set;)Ljava/util/Set;"));
-                    r.add(new FieldInsnNode(Opcodes.PUTFIELD, c.name, "f_25345_", "Ljava/util/Set;"));
-                    return r;
-                });
+                method(c, "tickRunningGoals").instructions.insert(orReturn(i));
+                for (MethodNode k : c.methods) if (k.name.equals("<init>")) for (AbstractInsnNode x : k.instructions.toArray())
+                    if (x instanceof FieldInsnNode f && f.getOpcode() == Opcodes.PUTFIELD && f.name.equals(names.field(self, "availableGoals")))
+                        k.instructions.insertBefore(x, call("goalSet", "(Ljava/util/Set;)Ljava/util/Set;"));
             }
             case "goals WrappedGoal" -> {
                 slot(c);
                 // goal.start() / stop() より前に印を変える
-                for (String n : List.of("m_8056_", "m_8041_")) {
+                for (String n : List.of("start", "stop")) {
                     MethodNode m = method(c, n);
                     for (AbstractInsnNode i : m.instructions.toArray())
                         if (i.getOpcode() == Opcodes.PUTFIELD) m.instructions.insert(i, on0("goalRan", "L" + c.name + ";"));
                 }
             }
-            case "goals Goal" -> before(method(c, "m_7021_"), Opcodes.RETURN, () -> {
+            case "goals Goal" -> before(method(c, "setFlags"), Opcodes.RETURN, () -> {
                 InsnList r = new InsnList();
                 r.add(call("flagsChanged", "()V"));
                 return r;
@@ -497,26 +664,35 @@ public final class Patcher {
             case "equip Mob" -> open(c);
             case "equip LivingEntity" -> {
                 open(c);
-                MethodNode m = method(c, "m_21319_");
-                before(m, Opcodes.ARETURN, () -> {
-                    InsnList r = new InsnList();
-                    r.add(new InsnNode(Opcodes.DUP));
-                    r.add(call("equipmentChanges", "(Ljava/lang/Object;)V"));
-                    return r;
-                });
+                MethodNode m = wrap(c, method(c, "collectEquipmentChanges"), "tiny$equipment");
+                m.instructions.add(new InsnNode(Opcodes.DUP));
+                m.instructions.add(vars(Opcodes.ALOAD, 0));
+                m.instructions.add(call("equipmentChanges", "(Ljava/lang/Object;L" + LIVING + ";)V"));
+                m.instructions.add(new InsnNode(Opcodes.ARETURN));
                 InsnList i = vars(Opcodes.ALOAD, 0);
                 i.add(call("equipmentSame", "(L" + c.name + ";)Z"));
                 m.instructions.insert(ifTrue(i, new InsnNode(Opcodes.ACONST_NULL), new InsnNode(Opcodes.ARETURN)));
             }
             case "equip EnchantmentHelper" -> {
                 InsnList i = vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 1);
-                i.add(call("noEnchantment", "(Lnet/minecraft/world/item/enchantment/Enchantment;Lnet/minecraft/world/entity/LivingEntity;)Z"));
-                method(c, "m_44836_").instructions.insert(ifTrue(i, new InsnNode(Opcodes.ICONST_0), new InsnNode(Opcodes.IRETURN)));
+                i.add(call("noEnchantment", "(Ljava/lang/Object;Lnet/minecraft/world/entity/LivingEntity;)Z"));
+                method(c, "getEnchantmentLevel~Enchantment,LivingEntity|getEnchantmentLevel~Holder,LivingEntity").instructions.insert(ifTrue(i, new InsnNode(Opcodes.ICONST_0), new InsnNode(Opcodes.IRETURN)));
+                MethodNode all = find(c, "runIterationOnEquipment");
+                if (all != null) {
+                    i = vars(Opcodes.ALOAD, 0);
+                    i.add(call("nothingOn", "(Lnet/minecraft/world/entity/LivingEntity;)Z"));
+                    all.instructions.insert(orReturn(i));
+                }
+            }
+            case "equip EntityEquipment" -> {
+                open(c);
+                count(c);
+                for (String n : List.of("set", "setAll", "clear", "dropAll")) method(c, n).instructions.insert(bump(c));
             }
             case "wall Entity" -> {
                 open(c);
                 slot(c);
-                MethodNode m = method(c, "m_5830_");
+                MethodNode m = method(c, "isInWall");
                 before(m, Opcodes.IRETURN, () -> {
                     InsnList r = new InsnList();
                     r.add(new InsnNode(Opcodes.DUP));
@@ -532,12 +708,13 @@ public final class Patcher {
                 InsnList i = vars(Opcodes.ALOAD, 0);
                 i.add(new InsnNode(Opcodes.ACONST_NULL));
                 i.add(new FieldInsnNode(Opcodes.PUTFIELD, c.name, "tiny$n", "Ljava/lang/Object;"));
-                method(c, "m_60611_").instructions.insert(i);
+                method(c, "initCache").instructions.insert(i);
             }
             case "walls VoxelShape" -> open(c);
             case "walls CollisionGetter" -> {
-                redirect(method(c, "m_45756_"), c.name, "m_186434_", "blocks", false);
-                MethodNode m = method(c, "m_285750_");
+                redirect(method(c, "noBlockCollision~Entity,AABB,boolean|noCollision~Entity,AABB,boolean|noCollision~Entity,AABB"), self, "getBlockCollisions", "blocks", false);
+                MethodNode m = find(c, "findSupportingBlock");
+                if (m == null) break; // 1.19 にはない
                 before(m, Opcodes.ARETURN, () -> {
                     InsnList r = new InsnList();
                     r.add(new InsnNode(Opcodes.DUP));
@@ -552,7 +729,7 @@ public final class Patcher {
                 open(c);
                 slot(c);
                 for (MethodNode m : c.methods) if (!m.name.equals("<init>")) for (AbstractInsnNode i : m.instructions.toArray())
-                    if (i instanceof FieldInsnNode f && f.getOpcode() == Opcodes.PUTFIELD && f.name.equals("f_19828_") && f.owner.equals(c.name) && (m.access & Opcodes.ACC_STATIC) == 0)
+                    if (i instanceof FieldInsnNode f && f.getOpcode() == Opcodes.PUTFIELD && f.name.equals(names.field(self, "bb")) && f.owner.equals(c.name) && (m.access & Opcodes.ACC_STATIC) == 0)
                         m.instructions.insert(i, on0("boxed", "L" + c.name + ";"));
             }
             case "boxes EntitySection" -> {
@@ -560,21 +737,20 @@ public final class Patcher {
                 String arg = "L" + c.name + ";Ljava/lang/Object;)V";
                 InsnList i = vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 1);
                 i.add(call("boxAdded", "(" + arg));
-                method(c, "m_188346_").instructions.insert(i);
-                before(method(c, "m_188355_"), Opcodes.IRETURN, () -> {
-                    InsnList r = new InsnList();
-                    r.add(new InsnNode(Opcodes.DUP));
-                    r.add(vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 1));
-                    r.add(call("boxRemoved", "(Z" + arg));
-                    return r;
-                });
-                MethodNode m = method(c, "m_260830_");
+                method(c, "add").instructions.insert(i);
+                i = wrap(c, method(c, "remove"), "tiny$removeBox").instructions;
+                i.add(new InsnNode(Opcodes.DUP));
+                i.add(vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 1));
+                i.add(call("boxRemoved", "(Z" + arg));
+                i.add(new InsnNode(Opcodes.IRETURN));
+                MethodNode m = method(c, "getEntities~AABB,AbortableIterationConsumer|getEntities~AABB,Consumer");
+                boolean plain = m.desc.endsWith("V");
                 i = vars(Opcodes.ALOAD, 0, Opcodes.ALOAD, 1, Opcodes.ALOAD, 2);
-                i.add(call("near", "(L" + c.name + ";" + m.desc.substring(1)));
-                m.instructions.insert(orElse(i, "net/minecraft/util/AbortableIterationConsumer$Continuation"));
+                i.add(call("near", "(L" + c.name + ";" + m.desc.substring(1).replace(")V", ")Z")));
+                m.instructions.insert(plain ? orReturn(i) : orElse(i, Type.getReturnType(m.desc).getInternalName()));
             }
             case "items HopperBlockEntity" -> {
-                MethodNode m = method(c, "m_155589_");
+                MethodNode m = method(c, "getItemsAtAndAbove");
                 before(m, Opcodes.ARETURN, () -> {
                     InsnList r = new InsnList();
                     r.add(new InsnNode(Opcodes.DUP));
@@ -588,21 +764,48 @@ public final class Patcher {
             }
             case "attr AttributeMap" -> {
                 slot(c);
-                redirect(method(c, "m_22146_"), "java/util/Map", "computeIfAbsent", "attributeOr", true);
-                for (String n : List.of("m_22181_", "m_22185_")) redirect(method(c, n), "java/util/Map", "get", "attributeGet", true);
+                redirect(method(c, "getInstance~Attribute|getInstance"), "java/util/Map", "computeIfAbsent", "attributeOr", true);
+                for (String n : List.of("getValue~Attribute|getValue", "getBaseValue~Attribute|getBaseValue")) redirect(method(c, n), "java/util/Map", "get", "attributeGet", true);
             }
             default -> { return false; }
         }
         return true;
     }
 
+    /** 元の処理を別の名前にして、外から包む。戻り値は、元を呼び終えた所までの新しいメソッド。
+     * return の所では this や引数がもう使えないことがあるので、そこで必要ならこちらを使う */
+    private static MethodNode wrap(ClassNode c, MethodNode m, String to) {
+        MethodNode w = new MethodNode(m.access, m.name, m.desc, null, m.exceptions.toArray(new String[0]));
+        m.name = to;
+        m.access = Opcodes.ACC_PRIVATE;
+        w.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        int at = 1;
+        for (Type t : Type.getArgumentTypes(m.desc)) {
+            w.instructions.add(new VarInsnNode(t.getOpcode(Opcodes.ILOAD), at));
+            at += t.getSize();
+        }
+        w.instructions.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, c.name, m.name, m.desc, false));
+        c.methods.add(w);
+        return w;
+    }
+
     private static MethodNode method(ClassNode c, String n) {
-        for (MethodNode m : c.methods) if ((m.access & Opcodes.ACC_BRIDGE) == 0 && (n.equals(m.name) || n.equals(m.name + m.desc))) return m;
-        throw new NoSuchElementException(c.name + "." + n);
+        MethodNode m = find(c, n);
+        if (m == null) throw new NoSuchElementException(n);
+        return m;
+    }
+
+    private static MethodNode find(ClassNode c, String n) {
+        for (String k : n.split("\\|")) for (MethodNode m : c.methods) if ((m.access & Opcodes.ACC_BRIDGE) == 0 && is(m, self, k)) return m;
+        return null;
     }
 
     private static MethodInsnNode call(String name, String desc) {
-        return new MethodInsnNode(Opcodes.INVOKESTATIC, M, name, desc, false);
+        return new MethodInsnNode(Opcodes.INVOKESTATIC, M, name, names.desc(desc), false);
+    }
+
+    private static MethodInsnNode invoke(int op, String owner, String name, String desc) {
+        return new MethodInsnNode(op, names.cls(owner), names.method(owner, name, desc), names.desc(desc), false);
     }
 
     /** this の番号を1つ進める */
@@ -633,7 +836,7 @@ public final class Patcher {
     /** 同期データの番号 */
     private static InsnList id() {
         InsnList l = vars(Opcodes.ALOAD, 1);
-        l.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "net/minecraft/network/syncher/EntityDataAccessor", "m_135015_", "()I", false));
+        l.add(invoke(Opcodes.INVOKEVIRTUAL, "net/minecraft/network/syncher/EntityDataAccessor", "getId", "()I"));
         return l;
     }
 
@@ -656,7 +859,7 @@ public final class Patcher {
         get.add(new JumpInsnNode(Opcodes.IFNULL, go));
         get.add(new InsnNode(Opcodes.ARETURN));
         get.add(go);
-        get.add(new FrameNode(Opcodes.F_SAME1, 0, null, 1, new Object[]{type}));
+        get.add(new FrameNode(Opcodes.F_SAME1, 0, null, 1, new Object[]{names.cls(type)}));
         get.add(new InsnNode(Opcodes.POP));
         return get;
     }
@@ -686,7 +889,7 @@ public final class Patcher {
     private static InsnList own(ClassNode c, String field, String desc) {
         InsnList l = new InsnList();
         l.add(new VarInsnNode(Opcodes.ALOAD, 0));
-        l.add(new FieldInsnNode(Opcodes.GETFIELD, c.name, field, desc));
+        l.add(new FieldInsnNode(Opcodes.GETFIELD, c.name, names.field(self, field), names.desc(desc)));
         return l;
     }
 
@@ -722,8 +925,9 @@ public final class Patcher {
     /** owner.name の呼び出しを、同じ引数（self なら最後に this も）を取る Memo の静的メソッドに替える */
     private static void redirect(MethodNode m, String owner, String name, String to, boolean self) {
         int n = 0;
-        for (AbstractInsnNode i : m.instructions.toArray()) if (i instanceof MethodInsnNode v && v.owner.equals(owner) && v.name.equals(name)) {
-            String desc = "(L" + owner + ";" + v.desc.substring(1);
+        for (AbstractInsnNode i : m.instructions.toArray()) if (is(i, owner, name)) {
+            MethodInsnNode v = (MethodInsnNode) i;
+            String desc = "(L" + v.owner + ";" + v.desc.substring(1);
             if (self) {
                 desc = desc.replace(")", "Ljava/lang/Object;)");
                 m.instructions.insertBefore(v, new VarInsnNode(Opcodes.ALOAD, 0));

@@ -32,8 +32,8 @@ android {
         // 关键：Android 10+ 中 targetSdk>=29 的应用被禁止 exec 私有目录内的文件（W^X）。
         // JRE 必须从私有目录执行 java，因此保持 targetSdk=28 走兼容域（Termux 同款方案）。
         targetSdk = 28
-        versionCode = 16
-        versionName = "1.0.0-beta16"
+        versionCode = 17
+        versionName = "1.0.0-beta17"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -103,8 +103,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// 地形の計算の部品はコミットしないので、作り忘れた APK を配らないようにする
+// 地形の計算と、計算の使い回しの部品はコミットしないので、作り忘れた APK を配らないようにする
 tasks.matching { it.name == "assembleRelease" }.configureEach {
-    val parts = listOf("libterrain.so", "terrain-probe", "terrain.jar").map { file("src/main/assets/agent/$it") }
-    doFirst { check(parts.all { it.isFile }) { "先に NDK=… tools/terrain/build.sh app/src/main/assets/agent を実行してください" } }
+    val parts = listOf("libterrain.so", "terrain-probe", "terrain.jar", "phone-memo.jar").map { file("src/main/assets/agent/$it") }
+    doFirst { check(parts.all { it.isFile }) { "先に NDK=… tools/terrain/build.sh と tools/phone-agent/memo/build.sh を実行してください" } }
 }

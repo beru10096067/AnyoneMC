@@ -101,7 +101,7 @@ static int is_target(const char *name) {
 
 void memo_class(jvmtiEnv *ti, JNIEnv *env, jobject loader, const char *name, jint len, const unsigned char *data,
                 jint *new_len, unsigned char **new_data) {
-    if (patcher == NULL || targets == NULL || strncmp(name, "net/minecraft/", 14) != 0 || !is_target(name)) return;
+    if (patcher == NULL || targets == NULL || name == NULL || !is_target(name)) return;
     if ((*env)->PushLocalFrame(env, 8) != 0) { failed(env); return; }
     jbyteArray in = (*env)->NewByteArray(env, len);
     jstring n = (*env)->NewStringUTF(env, name);

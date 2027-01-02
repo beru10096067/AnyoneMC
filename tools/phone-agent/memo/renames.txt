@@ -1,0 +1,25 @@
+# この版から（< なら、この版より前で） 書いてある呼び方 その版での呼び方（名前だけが変わったもの）
+1.21.2 getMinSection() getMinSectionY()
+1.21.2 .getMaxSection() .getMaxSectionY() + 1
+<1.20 .level() .level
+<1.19.3 BehaviorControl Behavior
+<1.19.3 AbortableIterationConsumer.Continuation boolean
+<1.20.5 dimensions.width() dimensions.width
+<1.20.5 chunk.status.ChunkStatus chunk.ChunkStatus
+<1.19.3 net.minecraft.core.registries.Registries net.minecraft.core.Registry
+<1.19.3 Registries.BIOME Registry.BIOME_REGISTRY
+1.21.2 registryOrThrow lookupOrThrow
+1.21.11 vehicle.AbstractMinecart vehicle.minecart.AbstractMinecart
+26.1 ChunkPos.asLong( ChunkPos.pack(
+26.1 .toLong() .pack()
+26.1 (c.x, (c.x(),
+26.1 c.z) c.z())
+26.1 (at.x (at.x()
+26.1 (at.z (at.z()
+<1.19 Predicate<Holder<PoiType>> Predicate<PoiType>
+26.3 AbortableIterationConsumer.Continuation net.minecraft.util.Continuation
+26.4 l.isDebug() false
+<1.18.2 net.minecraft.core.Holder; net.minecraft.core.Registry;
+<1.18.2 net.minecraft.tags.TagKey; net.minecraft.tags.Tag;
+<1.18.2 (TagKey<Fluid>) (net.minecraft.tags.Tag<Fluid>)
+<1.18.2 .distToCenterSqr(e.position()) .distSqr(e.position(),true)

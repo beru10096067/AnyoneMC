@@ -38,7 +38,7 @@ final class Ticks {
         this.age = age;
     }
 
-    static boolean grows(BlockState b) { return b.m_60823_() || b.m_60819_().m_76187_(); }
+    static boolean grows(BlockState b) { return b.isRandomlyTicking() || b.getFluidState().isRandomlyTicking(); }
 
     private static long next() {
         long x = seed;
@@ -49,13 +49,13 @@ final class Ticks {
 
     /** chunk.getSections() の代わりに呼ばれる。ここで済ませたら空を返し、元のくり返しを何もせず終わらせる */
     static LevelChunkSection[] run(LevelChunk c, ServerLevel level, int speed) {
-        LevelChunkSection[] all = c.m_7103_();
+        LevelChunkSection[] all = c.getSections();
         Slot slot = (Slot) c;
         Ticks t = (Ticks) slot.tiny$get();
         // 区画を直接書き換える Mod があっても、いずれ正しくなるように、ときどき作り直す
         if (t == null || --t.age < 0 || t.sections.length != all.length)
             slot.tiny$set(t = new Ticks(all, t == null ? (int) (next() >>> 52) : REBUILD));
-        long time = level.m_46467_();
+        long time = level.getGameTime();
         if (time != now) { now = time; budget = BUDGET; }
         int[] n = t.n;
         long bits = 0;
@@ -73,7 +73,7 @@ final class Ticks {
                 bits <<= 12;
                 left--;
                 if (r < n[i]) {
-                    if (Memo.sample(Memo.TICK) && !t.right(i)) Memo.mismatch(Memo.TICK, c.m_7697_());
+                    if (Memo.sample(Memo.TICK) && !t.right(i)) Memo.mismatch(Memo.TICK, c.getPos());
                     if (r < n[i]) t.hit(c, level, i, t.at[i][r]);
                 }
             }
@@ -86,18 +86,18 @@ final class Ticks {
     }
 
     private static void tick(LevelChunk c, ServerLevel level, LevelChunkSection s, int i, int x, int y, int z) {
-        BlockState b = s.m_62982_(x, y, z);
-        FluidState f = b.m_60819_();
-        if (!b.m_60823_() && !f.m_76187_()) return;
-        ChunkPos at = c.m_7697_();
-        BlockPos pos = new BlockPos((at.f_45578_ << 4) + x, (c.m_151568_(i) << 4) + y, (at.f_45579_ << 4) + z);
-        if (b.m_60823_()) b.m_222972_(level, pos, level.f_46441_);
-        if (f.m_76187_()) f.m_230562_(level, pos, level.f_46441_);
+        BlockState b = s.getBlockState(x, y, z);
+        FluidState f = b.getFluidState();
+        if (!b.isRandomlyTicking() && !f.isRandomlyTicking()) return;
+        ChunkPos at = c.getPos();
+        BlockPos pos = new BlockPos((at.x << 4) + x, (c.getSectionYFromSectionIndex(i) << 4) + y, (at.z << 4) + z);
+        if (b.isRandomlyTicking()) b.randomTick(level, pos, level.getRandom());
+        if (f.isRandomlyTicking()) f.randomTick(level, pos, level.getRandom());
     }
 
     /** 一覧がまだない区画は、元と同じように直接読む */
     private static void direct(LevelChunk c, ServerLevel level, LevelChunkSection s, int i, int speed) {
-        if (!s.m_63014_()) return;
+        if (!s.isRandomlyTicking()) return;
         for (int k = 0; k < speed; k++) {
             int p = (int) (next() >>> 52);
             tick(c, level, s, i, p & 15, p >> 8, p >> 4 & 15);
@@ -108,7 +108,7 @@ final class Ticks {
     private boolean build(int i) {
         if (budget <= 0) return false;
         LevelChunkSection s = sections[i];
-        if (s.m_63014_() && s.m_63019_().m_63109_(Ticks::grows)) {
+        if (s.isRandomlyTicking() && s.getStates().maybeHas(Ticks::grows)) {
             budget--;
             scan(i);
         } else {
@@ -124,7 +124,7 @@ final class Ticks {
         LevelChunkSection s = sections[i];
         short[] l = new short[64];
         int k = 0;
-        for (int p = 0; p < 4096; p++) if (grows(s.m_62982_(p & 15, p >> 8, p >> 4 & 15))) {
+        for (int p = 0; p < 4096; p++) if (grows(s.getBlockState(p & 15, p >> 8, p >> 4 & 15))) {
             if (k == l.length) l = Arrays.copyOf(l, k * 2);
             l[k++] = (short) p;
         }

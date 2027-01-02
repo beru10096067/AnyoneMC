@@ -61,6 +61,12 @@ final class Ticks {
         long bits = 0;
         int left = 0;
         for (int i = 0; i < n.length; i++) {
+//#if <1.18
+            if (t.sections[i] != all[i]) { // 空だった所に区画ができた
+                t.sections[i] = all[i];
+                n[i] = UNKNOWN;
+            }
+//#endif
             if (n[i] == 0) continue;
             if (n[i] < 0 && !t.build(i)) {
                 direct(c, level, all[i], i, speed);
@@ -90,13 +96,16 @@ final class Ticks {
         FluidState f = b.getFluidState();
         if (!b.isRandomlyTicking() && !f.isRandomlyTicking()) return;
         ChunkPos at = c.getPos();
-        BlockPos pos = new BlockPos((at.x << 4) + x, (c.getSectionYFromSectionIndex(i) << 4) + y, (at.z << 4) + z);
+        BlockPos pos = new BlockPos((at.x << 4) + x, ((i + Memo.bottom(c)) << 4) + y, (at.z << 4) + z);
         if (b.isRandomlyTicking()) b.randomTick(level, pos, level.getRandom());
         if (f.isRandomlyTicking()) f.randomTick(level, pos, level.getRandom());
     }
 
     /** 一覧がまだない区画は、元と同じように直接読む */
     private static void direct(LevelChunk c, ServerLevel level, LevelChunkSection s, int i, int speed) {
+//#if <1.18
+        if (s == null) return;
+//#endif
         if (!s.isRandomlyTicking()) return;
         for (int k = 0; k < speed; k++) {
             int p = (int) (next() >>> 52);
@@ -108,7 +117,13 @@ final class Ticks {
     private boolean build(int i) {
         if (budget <= 0) return false;
         LevelChunkSection s = sections[i];
-        if (s.isRandomlyTicking() && s.getStates().maybeHas(Ticks::grows)) {
+//#if <1.18
+        if (s == null) {
+            n[i] = 0;
+            return true;
+        }
+//#endif
+        if (s.isRandomlyTicking() && Memo.has(s, Ticks::grows)) {
             budget--;
             scan(i);
         } else {

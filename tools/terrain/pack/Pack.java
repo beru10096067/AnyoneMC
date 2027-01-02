@@ -26,7 +26,7 @@ public final class Pack {
         {"chain", "net/minecraft/world/level/chunk/status/ChunkStatusTasks", "generateNoise|generateSurface|generateCarvers"}};
     record Node(String sup, String[] itf, Map<String, Integer> members) { }
     /** 名前の置き換え表。クラスは内部名、メンバーは「クラス 名前+型」（フィールドは「クラス 名前」） */
-    static final class Names { final Map<String, String> c = new HashMap<>(), m = new HashMap<>(); /** 難読化されているのに、行き先の表に無いもの */ final Set<String> lost = new HashSet<>(); }
+    static final class Names { final Map<String, String> c = new HashMap<>(), m = new HashMap<>(); /** 難読化されているのに、行き先の表に無いもの → 元の（難読化された）名前 */ final Map<String, String> lost = new HashMap<>(); }
 
     public static void main(String[] a) throws Exception {
         String source = Files.readString(Path.of(a[1]));
@@ -184,7 +184,7 @@ public final class Pack {
         back.m.forEach((k, v) -> { 
             int sp = k.indexOf(' '), q = k.indexOf('(');
             String x = next.m.get(to.mapType(k.substring(0, sp)) + " " + v + (q < 0 ? "" : to.mapMethodDesc(k.substring(q))));
-            if (x != null) r.m.put(k, x); else if (!v.equals(k.substring(sp + 1, q < 0 ? k.length() : q))) r.lost.add(k);
+            if (x != null) r.m.put(k, x); else if (!v.equals(k.substring(sp + 1, q < 0 ? k.length() : q))) r.lost.put(k, v);
         });
         return r;
     }
@@ -199,11 +199,13 @@ public final class Pack {
     }
     /** Forge: クラスは公開名、中身は SRG の名前 */
     static Names srg(List<String> lines, Names moj) {
+        // クラスの名前は、1.17 からは Mojang と同じ。それより前は、この表にある MCP の名前
+        boolean own = !lines.get(0).startsWith("tsrg2");
         Names n = new Names(); n.c.putAll(moj.c); String cur = null;
         for (String l : lines) {
             if (l.startsWith("tsrg2") || l.startsWith("\t\t")) continue;
             String[] p = l.trim().split(" ");
-            if (!l.startsWith("\t")) cur = p[0]; else if (p[1].startsWith("(")) n.m.put(cur + " " + p[0] + p[1], p[2]); else n.m.put(cur + " " + p[0], p[1]);
+            if (!l.startsWith("\t")) { cur = p[0]; if (own) n.c.put(cur, p[1]); } else if (p[1].startsWith("(")) n.m.put(cur + " " + p[0] + p[1], p[2]); else n.m.put(cur + " " + p[0], p[1]);
         }
         return n;
     }
@@ -241,7 +243,7 @@ public final class Pack {
         /** 定義しているクラスまでたどって名前を引く。書き換えた後に使えなくなる公開でないものは、ここで止める */
         private String member(String owner, String key, String name) {
             if (!tree.containsKey(owner)) return name;
-            Deque<String> todo = new ArrayDeque<>(List.of(owner)); boolean found = false, lost = false;
+            Deque<String> todo = new ArrayDeque<>(List.of(owner)); boolean found = false; String lost = null;
             while (!todo.isEmpty()) {
                 String c = todo.poll(); Node x = tree.get(c);
                 if (x == null) continue;
@@ -250,12 +252,15 @@ public final class Pack {
                     if (kind != null && (acc & Opcodes.ACC_PUBLIC) == 0 && !owner.equals(GEN)) throw new IllegalStateException("公開されていない: " + c + " " + key);
                     found = true; String r = n.m.get(c + " " + key);
                     if (r != null) return r;
-                    lost |= n.lost.contains(c + " " + key); // 上書きしているメソッドは、親の側にだけ載っていることがある
+                    if (lost == null) lost = n.lost.get(c + " " + key); // 上書きしているメソッドは、親の側にだけ載っていることがある
                 }
                 if (x.sup != null) todo.add(x.sup);
                 todo.addAll(List.of(x.itf));
             }
-            if (lost) throw new IllegalStateException("対応表に無い: " + owner + " " + key);
+            if (lost != null) {
+                if (kind != null) throw new IllegalStateException("対応表に無い: " + owner + " " + key);
+                return lost; // そのサーバーでも、難読化された名前のまま
+            }
             if (kind != null && !found) throw new IllegalStateException("見つからない: " + owner + " " + key);
             return name;
         }

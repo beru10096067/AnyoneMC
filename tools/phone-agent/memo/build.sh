@@ -6,9 +6,11 @@ set -euo pipefail
 OUT=$(realpath "$1"); W=$(realpath "$2"); cd "$(dirname "$0")"
 TERRAIN=../../terrain; A=$W/asm.jar:$W/asm-tree.jar:$W/asm-commons.jar; M=$W/memo
 rm -rf "$M"; mkdir -p "$M/tool" "$M/jar" "$M/log"
-python3 $TERRAIN/pack/fetch.py versions.txt "$W/versions"
-javac -nowarn -encoding UTF-8 --release 17 -cp "$A" -d "$M/jar" patcher/tinymemo/*.java
-javac -nowarn -encoding UTF-8 -cp "$A:$M/jar" -d "$M/tool" $TERRAIN/pack/Pack.java pack/MemoPack.java
+PAPER=1 python3 $TERRAIN/pack/fetch.py versions.txt "$W/versions"
+javac -nowarn -encoding UTF-8 --release 17 -XDstringConcat=inline -cp "$A" -d "$M/jar" patcher/tinymemo/*.java
+javac -nowarn -encoding UTF-8 -cp "$A:$M/jar" -d "$M/tool" $TERRAIN/pack/Pack.java pack/MemoPack.java pack/Down.java
+# 1.16.5 以前のサーバーは Java 8 で動くので、書き換え役は Java 8 でも読める形にする
+java -cp "$M/tool:$A" Down "$M/jar"
 # 版ごとに別々に作り、並べて進める。CHECK=true なら、組み込んだクラスを JVM に検査させる（時間が延びる）
 one() { echo "$1" > "$M/$1.txt"; java -Xmx2g -Dstdout.encoding=UTF-8 -Dfile.encoding=UTF-8 -Dcheck="${CHECK:-false}" -cp "$M/tool:$M/jar:$A" MemoPack "$M/$1.txt" . "$W/versions" "$M/out/$1" > "$M/log/$1" 2>&1 || { cat "$M/log/$1"; return 1; }; cat "$M/log/$1"; }
 export -f one; export A M W CHECK

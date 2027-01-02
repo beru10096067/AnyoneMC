@@ -7,7 +7,6 @@ import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -23,7 +22,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.SectionPos;
+//#if >=1.18
 import net.minecraft.core.registries.Registries;
+//#endif
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerChunkCache;
@@ -52,10 +53,16 @@ import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.ChunkPos;
+//#if >=1.18
 import net.minecraft.world.level.CollisionGetter;
+//#endif
 import net.minecraft.world.level.Level;
+//#if >=1.17
 import net.minecraft.world.level.LevelHeightAccessor;
+//#endif
+//#if >=1.18
 import net.minecraft.world.level.LocalMobCapCalculator;
+//#endif
 import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
@@ -70,8 +77,10 @@ import net.minecraft.tags.TagKey;
 //#if >=1.19.3
 import net.minecraft.util.AbortableIterationConsumer;
 //#endif
+//#if >=1.17
 import net.minecraft.world.level.entity.EntitySection;
 import net.minecraft.world.level.entity.EntitySectionStorage;
+//#endif
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -87,9 +96,9 @@ public final class Memo {
     private static final int SAMPLE = VERIFY ? 0 : 1023;
     static final int FLUID = 0, COLLIDE = 1, ENTITIES = 2, BLOCK_ENTITY = 3, POI = 4, SPAWN = 5,
         TICK = 6, CHUNKS = 7, BRAIN = 8, GOALS = 9, EQUIP = 10, WALL = 11,
-        WALLS = 12, ATTR = 13, BOXES = 14, ITEMS = 15, KINDS = 16;
+        WALLS = 12, ATTR = 13, BOXES = 14, ITEMS = 15, INSIDE = 16, KINDS = 17;
     private static final String[] NAMES = {"fluid", "collide", "entities", "blockentity", "poi", "spawn",
-        "tick", "chunks", "brain", "goals", "equip", "wall", "walls", "attr", "boxes", "items"};
+        "tick", "chunks", "brain", "goals", "equip", "wall", "walls", "attr", "boxes", "items", "inside"};
     private static final long[] hits = new long[KINDS], calls = new long[KINDS];
     private static final int[] wrong = new int[KINDS];
 
@@ -100,7 +109,7 @@ public final class Memo {
     static {
         if (VERIFY) Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             // 終了時には Mod が差し替えた System.out が閉じていることがある
-            var out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
+            PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), true);
             for (int i = 0; i < KINDS; i++) out.println("[App] memo: " + NAMES[i] + " 省略 " + hits[i] + "/" + calls[i] + " 食い違い " + wrong[i]);
         }));
     }
@@ -131,13 +140,42 @@ public final class Memo {
                 case WALLS -> On.walls = false;
                 case ATTR -> On.attr = false;
                 case BOXES -> On.boxes = false;
-                default -> On.items = false;
+                case ITEMS -> On.items = false;
+                default -> On.inside = false;
             }
         }
         if (wrong[i]++ < 5) System.out.println("[App] memo: " + NAMES[i] + " が元の計算と食い違ったため" + (VERIFY ? "記録" : "停止") + " " + where);
     }
 
     // ---- 区画の変更番号 ----
+
+    /** 空気しかないか。1.17 までは、空の区画そのものがない（null）こともある */
+    static boolean empty(LevelChunkSection s) {
+//#if <1.18
+        return s == null || s.isEmpty();
+//#else
+        return s.hasOnlyAir();
+//#endif
+    }
+
+    /** 一番下の区画の番号 */
+    static int bottom(LevelChunk c) {
+//#if <1.17
+        return 0;
+//#else
+        return c.getMinSection();
+//#endif
+    }
+
+    /** 条件に合うブロックがありうるか */
+    static boolean has(LevelChunkSection s, Predicate<BlockState> what) {
+//#if <1.16
+        for (int i = 0; i < 4096; i++) if (what.test(s.getBlockState(i & 15, i >> 8, i >> 4 & 15))) return true;
+        return false;
+//#else
+        return s.getStates().maybeHas(what);
+//#endif
+    }
 
     static int version(LevelChunkSection s) { return ((Count) s.getStates()).tiny$get(); }
 
@@ -158,7 +196,7 @@ public final class Memo {
         boolean fluid(LevelChunkSection s) {
             int v = version(s);
             if (v != fluidAt) {
-                fluid = s.getStates().maybeHas(b -> !b.getFluidState().isEmpty());
+                fluid = has(s, b -> !b.getFluidState().isEmpty());
                 fluidAt = v;
             }
             return fluid;
@@ -167,7 +205,7 @@ public final class Memo {
         boolean plain(LevelChunkSection s) {
             int v = version(s);
             if (v != plainAt) {
-                plain = !s.getStates().maybeHas(b -> !fixedShape(b));
+                plain = !has(s, b -> !fixedShape(b));
                 plainAt = v;
             }
             return plain;
@@ -176,7 +214,7 @@ public final class Memo {
         boolean wide(LevelChunkSection s) {
             int v = version(s);
             if (v != wideAt) {
-                wide = s.getStates().maybeHas(Walls::wide);
+                wide = has(s, Walls::wide);
                 wideAt = v;
             }
             return wide;
@@ -227,14 +265,17 @@ public final class Memo {
                 LevelChunk c = l.getChunkSource().getChunkNow(cx, cz);
                 if (c == null) return false;
                 LevelChunkSection[] all = c.getSections();
-                int min = c.getMinSection();
+                int min = bottom(c);
                 for (int sy = y0 >> 4; sy <= y1 >> 4; sy++) {
                     if (sy < min || sy - min >= all.length) continue;
                     LevelChunkSection s = all[sy - min];
+//#if <1.18
+                    if (s == null) continue; // 空気だけ。区画ができると epoch が進む
+//#endif
                     sections[n] = (Count) s.getStates();
                     versions[n++] = version(s);
                     OfSection known = OfSection.of(s);
-                    if (what == NO_FLUID ? !known.fluid(s) : what == FIXED_SHAPE ? known.plain(s) : s.hasOnlyAir()) continue;
+                    if (what == NO_FLUID ? !known.fluid(s) : what == FIXED_SHAPE ? known.plain(s) : empty(s)) continue;
                     everywhere = false;
                     for (int y = Math.max(y0, sy << 4); y <= Math.min(y1, (sy << 4) + 15); y++)
                         for (int z = Math.max(z0, cz << 4); z <= Math.min(z1, (cz << 4) + 15); z++)
@@ -251,14 +292,24 @@ public final class Memo {
         final Dry dry = new Dry();
         /** 目の高さの、空気しかない範囲 */
         final Stamp eyes = new Stamp();
+//#if >=1.16
         final Bare bare = new Bare();
+//#endif
+//#if >=1.18
         /** いる区画の箱の並びと、その中での番号 */
         Boxes boxes;
         int index;
+//#endif
         Move last = new Move(), older = new Move();
         /** 比べる回だけ入る、計算前の液体の高さ */
         Object2DoubleMap<?> before;
         boolean checking;
+//#if >=1.21.5
+        /** 体のまわりの、空気しかない範囲 */
+        final Stamp body = new Stamp();
+        /** 触れているブロックが無いと分かった直後。集めた効果も無い */
+        boolean clean;
+//#endif
 
         static OfEntity of(Entity e) {
             Slot slot = (Slot) e;
@@ -320,7 +371,11 @@ public final class Memo {
             o.checking = true;
             return false;
         }
+//#if <1.16
+        e.waterHeight = 0;
+//#else
         e.fluidHeight.put((TagKey<Fluid>) tag, 0.0);
+//#endif
         return true;
     }
 
@@ -347,6 +402,10 @@ public final class Memo {
         double x, y, z;
         AABB box;
         Vec3 result;
+//#if <1.18
+        /** 登れる段差。地面にいなければ -1 */
+        float up;
+//#endif
 
         boolean same(Vec3 m, AABB b) { return box != null && m.x == x && m.y == y && m.z == z && (b == box || b.equals(box)); }
 
@@ -359,6 +418,9 @@ public final class Memo {
         boolean record(Level l) {
             result = null;
             AABB b = box.expandTowards(x, y, z);
+//#if <1.18
+            if (up != 0) b = b.expandTowards(0, Math.abs(up), 0);
+//#endif
             return record(l, floor(b.minX - 1e-7) - 1, floor(b.minY - 1e-7) - 1, floor(b.minZ - 1e-7) - 1,
                 floor(b.maxX + 1e-7) + 1, floor(b.maxY + 1e-7) + 1, floor(b.maxZ + 1e-7) + 1, FIXED_SHAPE);
         }
@@ -368,6 +430,82 @@ public final class Memo {
     private static Vec3 expected;
     private static int expectedBy;
 
+//#if <1.18
+    /** Entity.collide の代わり。近くに当たり判定のあるエンティティがいたり、ワールドの端に近ければ null（元の計算に任せる） */
+    public static Vec3 collide(Entity e, Vec3 m) {
+        if (!On.collide || !On.entities || !onServer()) return null;
+        recording = null;
+        expected = null;
+        calls[COLLIDE]++;
+        if (m.lengthSqr() == 0.0) return m;
+        Level l = e.level();
+        AABB box = e.getBoundingBox(), all = box.expandTowards(m);
+        if (!inBorder(l, all) || PICKY.get(e.getClass()) || !noneSolid(l, all)) return null;
+        float up = e.onGround || m.y < 0 ? e.maxUpStep : 0;
+        OfEntity o = OfEntity.of(e);
+        boolean ground = e.onGround;
+        Move t = o.last.same(m, box) && o.last.up == (ground ? up : -up) ? o.last : o.older.same(m, box) && o.older.up == (ground ? up : -up) ? o.older : null;
+        if (t == null) {
+            t = o.older;
+            o.older = o.last;
+            o.last = t;
+            t.start(m, box);
+            t.up = ground ? up : -up;
+            return walk(e, m, box, l, up);
+        }
+        if (t.result != null && t.fresh()) {
+            if (!sample(COLLIDE)) return t.result;
+            expected = t.result;
+            expectedBy = COLLIDE;
+            return null;
+        }
+        if (!special(e) && t.record(l)) recording = t;
+        return walk(e, m, box, l, up);
+    }
+
+    private static Vec3 walk(Entity e, Vec3 m, AABB box, Level l, float up) {
+        Vec3 r = Walls.walk(l, e, m, box, up);
+        if (r == null) return null;
+        if (sample(COLLIDE)) {
+            expected = r;
+            expectedBy = COLLIDE;
+            return null;
+        }
+        if (recording != null) recording.result = r;
+        recording = null;
+        return r;
+    }
+
+    /** ワールドの端から1マス以上内側か */
+    private static boolean inBorder(Level l, AABB b) {
+        net.minecraft.world.level.border.WorldBorder w = l.getWorldBorder();
+        return b.minX - 2 > w.getMinX() && b.maxX + 2 < w.getMaxX() && b.minZ - 2 > w.getMinZ() && b.maxZ + 2 < w.getMaxZ();
+    }
+
+    private static boolean freeAnswer, freeChecking, freeExpected;
+
+    /** そこに何もないかが、元の計算をしなくても分かるか。答えは freeAnswer */
+    public static boolean freeKnown(Object g, Entity e, AABB box) {
+        if (!On.walls || !On.entities || !(g instanceof Level l) || !onServer()) return false;
+        calls[WALLS]++;
+        if (e != null && !inBorder(l, e.getBoundingBox())) return false;
+        int any = Walls.any(l, e, box);
+        if (any < 0 || any == 0 && (e != null && PICKY.get(e.getClass()) || !noneSolid(l, box))) return false;
+        freeAnswer = any == 0;
+        if (!sample(WALLS)) return true;
+        freeChecking = true;
+        freeExpected = freeAnswer;
+        return false;
+    }
+
+    public static boolean freeAnswer() { return freeAnswer; }
+
+    public static void freeCheck(boolean r) {
+        if (!freeChecking || !onServer()) return;
+        freeChecking = false;
+        if (r != freeExpected) mismatch(WALLS, r);
+    }
+//#else
     public static Vec3 move(Entity e, Vec3 m, AABB box, Level l, List<VoxelShape> others) {
         if (!On.collide || !onServer()) return null;
         recording = null;
@@ -420,7 +558,7 @@ public final class Memo {
             if (original.iterator().hasNext() != any > 0) mismatch(WALLS, box);
             return original;
         }
-        return any > 0 ? List.of(Shapes.block()) : List.of();
+        return any > 0 ? Arrays.asList(Shapes.block()) : java.util.Collections.emptyList();
     }
 
     private static Optional<BlockPos> expectedSupport;
@@ -439,13 +577,18 @@ public final class Memo {
         if (!expectedSupport.equals(r)) mismatch(WALLS, expectedSupport + " / " + r);
         expectedSupport = null;
     }
+//#endif
 
     /** 当たり判定の見え方が、ほかと違うエンティティ（液体の上を歩くもの、坂のレールを避けるトロッコ） */
     static boolean special(Entity e) {
 //#if >=1.21.2
         if (e instanceof AbstractMinecart) return true;
 //#endif
+//#if <1.16
+        return false;
+//#else
         return STANDS_ON_FLUID.get(e.getClass());
+//#endif
     }
 
     public static void moved(Vec3 result) {
@@ -458,21 +601,42 @@ public final class Memo {
 
     static boolean fixedShape(BlockState s) {
         Block b = s.getBlock();
+//#if <1.17
+        // 竹のように、場所ごとに少しずれて立つもの。1.17 からは hasDynamicShape で分かる
+        if (b.getOffsetType() != Block.OffsetType.NONE && !s.getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()) return false;
+//#endif
         return !b.hasDynamicShape() && VANILLA_SHAPE.get(b.getClass());
     }
 
     // ---- 押し合い：近くに当たり判定のあるエンティティ（ボートなど）がいなければ、探さない ----
 
+//#if >=1.18
     public static List<VoxelShape> noneSolid(Level l, Entity e, AABB box) {
         if (!On.entities || !onServer()) return l.getEntityCollisions(e, box);
         calls[ENTITIES]++;
         if (PICKY.get(e.getClass()) || !((Accessors.Entities) l).tiny$whole() || !noneSolid(l, box)) return l.getEntityCollisions(e, box);
-        if (!sample(ENTITIES)) return List.of();
+        if (!sample(ENTITIES)) return java.util.Collections.emptyList();
         List<VoxelShape> r = l.getEntityCollisions(e, box);
         if (!r.isEmpty()) mismatch(ENTITIES, e);
         return r;
     }
 
+//#endif
+//#if <1.17
+    private static boolean noneSolid(Level l, AABB b) {
+        // 元の検索は、区画を2つ分はみ出す所まで見る
+        int x0 = floor(b.minX - 2.1) >> 4, x1 = floor(b.maxX + 2.1) >> 4, z0 = floor(b.minZ - 2.1) >> 4, z1 = floor(b.maxZ + 2.1) >> 4;
+        int y0 = Math.min(Math.max(floor(b.minY - 2.1) >> 4, 0), 15), y1 = Math.min(Math.max(floor(b.maxY + 2.1) >> 4, 0), 15);
+        for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) {
+            LevelChunk c = l.getChunkSource().getChunkNow(x, z);
+            if (c == null) return false;
+            Object[] all = c.getEntitySections();
+            for (int y = y0; y <= y1; y++) if (((Count) all[y]).tiny$get() > 0) return false;
+        }
+        return true;
+    }
+
+//#else
     private static boolean noneSolid(Level l, AABB b) {
         if (!(((Accessors.Entities) l).tiny$entities() instanceof Accessors.Sections g)) return false;
         EntitySectionStorage<?> all = (EntitySectionStorage<?>) g.tiny$sections();
@@ -486,9 +650,11 @@ public final class Memo {
         return true;
     }
 
+//#endif
     public static void added(Count section, Object e) { if (SOLID.get(e.getClass())) section.tiny$set(section.tiny$get() + 1); }
     public static void removed(boolean done, Count section, Object e) { if (done && SOLID.get(e.getClass())) section.tiny$set(section.tiny$get() - 1); }
 
+//#if >=1.18
     // ---- 近くのエンティティ探し：区画ごとに当たり判定の箱を並べて持ち、重ならない相手のデータには触らない ----
 
     public static void boxed(Entity e) {
@@ -565,6 +731,8 @@ public final class Memo {
         if (!found.isEmpty()) mismatch(ITEMS, found);
     }
 
+//#endif
+//#if >=1.17
     // ---- かまどなど：足元のブロックが変わっていなければ、確認し直さない ----
 
     static final class OfBlockEntity {
@@ -647,6 +815,8 @@ public final class Memo {
         return known.length == 0 ? Stream.empty() : Arrays.stream(known).flatMap(s -> ((PoiSection) s).getRecords(type, occupancy));
     }
 
+//#endif
+//#if >=1.18
     // ---- 自然発生の数え上げ：1回の数え上げの中で、同じチャンクを探し直さない ----
 
     /** 読み込み済みのチャンク。読み込みの段階が変わるまで（holdersChanged）、tick をまたいで使える */
@@ -670,7 +840,9 @@ public final class Memo {
         spawning.at = holders;
     }
 
+//#endif
     private static int place(long key) { return (int) (key & 31 | (key >> 32 & 31) << 5); }
+//#if >=1.18
 
     public static void spawnChunk(NaturalSpawner.ChunkGetter g, long key, Consumer<LevelChunk> then) {
         if (!On.spawn || !onServer()) {
@@ -722,6 +894,7 @@ public final class Memo {
     }
 //#endif
 
+//#endif
     // ---- チャンク探し：元の4つ分の覚えを、広げて使う。忘れる時も元と同じ ----
 
     static final class OfChunks {
@@ -810,6 +983,7 @@ public final class Memo {
     public static void flagsChanged() { Minds.flagsChanged(); }
     public static Set<WrappedGoal> goalSet(Set<WrappedGoal> s) { return Minds.goalSet(s); }
 
+//#if >=1.16
     // ---- 装備：何も持っていない Mob は、6か所を見て回らない ----
 
 //#if <1.21.5
@@ -943,7 +1117,18 @@ public final class Memo {
     public static boolean notInWall(Entity e) {
         if (!On.wall || e.noPhysics || !onServer()) return false;
         double w = e.dimensions.width() * .8f / 2.0, x = e.getX(), y = e.getEyeY(), z = e.getZ();
-        int a = floor(x - w), b = floor(y - 1e-6 / 2.0), c = floor(z - w), d = floor(x + w), f = floor(y + 1e-6 / 2.0), g = floor(z + w);
+//#if <1.17
+        double h = .1 / 2.0;
+//#else
+        double h = 1e-6 / 2.0;
+//#endif
+//#if <1.18
+        // 元の計算は、ワールドの端の壁も見る。丸め方の違いがあっても外れないように、少し広く見る
+        if (!inBorder(e.level(), e.getBoundingBox())) return false;
+        w += 1e-6;
+        h += 1e-6;
+//#endif
+        int a = floor(x - w), b = floor(y - h), c = floor(z - w), d = floor(x + w), f = floor(y + h), g = floor(z + w);
         Stamp s = OfEntity.of(e).eyes;
         if (!s.holds(a, b, c, d, f, g) && !s.record(e.level(), a, b, c, d, f, g, AIR)) return false;
         if (!sample(WALL)) return true;
@@ -958,6 +1143,65 @@ public final class Memo {
         }
     }
 
+//#endif
+//#if >=1.21.5
+    // ---- 触れているブロック：まわりが空気だけなら、調べ直さない ----
+
+    private static boolean insideChecking;
+
+    /** 元の計算は空気のマスを飛ばすだけなので、通ったマスがすべて空気なら何も起きない。同じマスの中で動いた場合だけを扱う（通るマスが箱の範囲と一致する） */
+    public static boolean nothingInside(Entity e, List<?> moves) {
+        if (!On.inside || !onServer()) return false;
+        calls[INSIDE]++;
+        insideChecking = false;
+        OfEntity o = OfEntity.of(e);
+        o.clean = false;
+        Level l = e.level();
+//#if >=1.21.9
+        if (((ServerLevel) l).getServer().debugSubscribers().hasAnySubscriberFor(net.minecraft.util.debug.DebugSubscriptions.ENTITY_BLOCK_INTERSECTIONS)) return false;
+//#endif
+        int a = 0, b = 0, c = 0, d = 0, f = 0, g = 0, n = moves.size();
+        for (int i = 0; i < n; i++) {
+            Entity.Movement m = (Entity.Movement) moves.get(i);
+            Vec3 from = m.from(), to = m.to();
+            AABB x = e.makeBoundingBox(to).deflate(1e-5f);
+            double dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+            int a1 = floor(x.minX), b1 = floor(x.minY), c1 = floor(x.minZ), d1 = floor(x.maxX), f1 = floor(x.maxY), g1 = floor(x.maxZ);
+            if (a1 != floor(x.minX - dx) || b1 != floor(x.minY - dy) || c1 != floor(x.minZ - dz)
+                || d1 != floor(x.maxX - dx) || f1 != floor(x.maxY - dy) || g1 != floor(x.maxZ - dz)) return false;
+            if (i == 0) {
+                a = a1; b = b1; c = c1; d = d1; f = f1; g = g1;
+            } else if (a != a1 || b != b1 || c != c1 || d != d1 || f != f1 || g != g1) return false;
+        }
+        if (n == 0 || !o.body.holds(a, b, c, d, f, g) && !o.body.record(l, a, b, c, d, f, g, AIR)) return false;
+        if (sample(INSIDE)) {
+            insideChecking = true;
+            return false;
+        }
+        return o.clean = true;
+    }
+
+    /** 元の計算が、触れているブロックを見つけた */
+    public static void insideFound() {
+        if (insideChecking && onServer()) {
+            insideChecking = false;
+            mismatch(INSIDE, "");
+        }
+    }
+
+    public static void insideApply(net.minecraft.world.entity.InsideBlockEffectApplier.StepBasedCollector all, Entity e) {
+        if (On.inside && onServer()) {
+            insideChecking = false;
+            OfEntity o = OfEntity.of(e);
+            if (o.clean) {
+                o.clean = false;
+                return;
+            }
+        }
+        all.applyAndClear(e);
+    }
+
+//#endif
     // ---- 能力値：少ししかないので、表を引かずに並びから探す。一度入った項目は消えない ----
 
     static final class OfAttributes {
@@ -1019,6 +1263,8 @@ public final class Memo {
     }
 
 //#endif
+    public static int flags(Object s) { return Minds.mask((java.util.EnumSet<net.minecraft.world.entity.ai.goal.Goal.Flag>) s); }
+
     // ---- Mod のクラスが、元の計算の前提を変えているか ----
 
     /** 「クラス#メソッド」と書いた文字列は、読み込むときに、そのサーバーでの「名前+型」になる（Patcher.rename） */
@@ -1045,7 +1291,12 @@ public final class Memo {
         };
     }
 
+//#if <1.17
+    /** 体の一部に当たり判定を持てるもの（Forge の isMultipartEntity）も含める */
+    private static final ClassValue<Boolean> SOLID = overriding(Entity.class, "net/minecraft/world/entity/Entity#canBeCollidedWith", "isMultipartEntity()");
+//#else
     private static final ClassValue<Boolean> SOLID = overriding(Entity.class, "net/minecraft/world/entity/Entity#canBeCollidedWith");
+//#endif
     private static final ClassValue<Boolean> PICKY = overriding(Entity.class, "net/minecraft/world/entity/Entity#canCollideWith");
 //#if <1.21
     private static final ClassValue<Boolean> OWN_SLOTS = overriding(Enchantment.class, "net/minecraft/world/item/enchantment/Enchantment#getSlotItems");
@@ -1055,7 +1306,9 @@ public final class Memo {
 //#else
     private static final ClassValue<Boolean> OWN_ITEMS = overriding(LivingEntity.class, "net/minecraft/world/entity/LivingEntity#getItemBySlot", "net/minecraft/world/entity/LivingEntity#equipmentHasChanged");
 //#endif
+//#if >=1.16
     private static final ClassValue<Boolean> STANDS_ON_FLUID = overriding(LivingEntity.class, "net/minecraft/world/entity/LivingEntity#canStandOnFluid");
+//#endif
 
     /** 公式のクラスか。Vanilla の難読化されたクラスには「.」が無い */
     private static boolean official(Class<?> c) { return c.getName().indexOf('.') < 0 || c.getName().startsWith("net.minecraft."); }

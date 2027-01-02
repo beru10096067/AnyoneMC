@@ -5,9 +5,9 @@ ver net/minecraft/world/level/chunk/PalettedContainer writers ok
 ver net/minecraft/world/level/chunk/LevelChunkSection getBlockState
 ver net/minecraft/world/level/chunk/LevelChunkSection getStates
 ver net/minecraft/world/level/chunk/LevelChunk setLoaded -
-ver net/minecraft/server/MinecraftServer runServer -
+ver net/minecraft/server/MinecraftServer runServer|run -
 //#if <26.1
-fluid net/minecraft/world/entity/Entity updateFluidHeightAndDoFluidPushing(Ljava/util/function/Predicate;)V|updateFluidHeightAndDoFluidPushing()V|updateFluidHeightAndDoFluidPushing(Z)V|updateFluidHeightAndDoFluidPushing
+fluid net/minecraft/world/entity/Entity updateFluidHeightAndDoFluidPushing(Ljava/util/function/Predicate;)V|updateFluidHeightAndDoFluidPushing()V|updateFluidHeightAndDoFluidPushing(Z)V|updateFluidHeightAndDoFluidPushing|checkAndHandleWater
 //#else
 fluid net/minecraft/world/entity/Entity updateFluidInteraction
 fluid net/minecraft/world/entity/EntityFluidInteraction *
@@ -16,6 +16,7 @@ fluid net/minecraft/world/level/Level getFluidState
 fluid net/minecraft/world/level/chunk/LevelChunk getFluidState~BlockPos
 fluid net/minecraft/world/level/chunk/LevelChunk getFluidState~int,int,int
 fluid net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase getFluidState
+//#if >=1.18
 collide net/minecraft/world/entity/Entity collideBoundingBox~Entity,Vec3,AABB,Level,List
 //#if >=1.21
 collide net/minecraft/world/entity/Entity collectColliders|collectCollidersIgnoringWorldBorder~Entity,Level,List,AABB
@@ -29,17 +30,24 @@ collide net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase getC
 collide net/minecraft/world/level/block/state/BlockBehaviour getCollisionShape
 collide net/minecraft/world/phys/shapes/EntityCollisionContext *
 entities net/minecraft/world/entity/Entity collide
+//#endif
+//#if >=1.16.2
 entities net/minecraft/world/entity/Entity canBeCollidedWith
 entities net/minecraft/world/entity/Entity canCollideWith
+//#endif
 entities net/minecraft/world/level/EntityGetter getEntityCollisions
 entities net/minecraft/world/level/Level getEntities~Entity,AABB,Predicate
+//#if >=1.17
 entities net/minecraft/world/level/entity/EntitySection *
 entities net/minecraft/world/level/entity/LevelEntityGetterAdapter *
 blockentity net/minecraft/world/level/chunk/LevelChunk$BoundTickingBlockEntity tick
 blockentity net/minecraft/world/level/chunk/LevelChunk getBlockState
 poi net/minecraft/world/entity/ai/village/poi/PoiManager getInChunk
 poi net/minecraft/world/level/chunk/storage/SectionStorage *
+//#endif
+//#if >=1.18
 spawn net/minecraft/world/level/NaturalSpawner createState
+//#endif
 //#if <1.20.5
 sync net/minecraft/network/syncher/SynchedEntityData getItem
 sync net/minecraft/network/syncher/SynchedEntityData define
@@ -56,6 +64,7 @@ brain net/minecraft/world/entity/ai/behavior/Behavior *
 goals net/minecraft/world/entity/ai/goal/GoalSelector *
 goals net/minecraft/world/entity/ai/goal/WrappedGoal *
 goals net/minecraft/world/entity/ai/goal/Goal setFlags -
+//#if >=1.16
 //#if <1.21.5
 equip net/minecraft/core/NonNullList *
 //#else
@@ -78,11 +87,15 @@ equip net/minecraft/world/item/enchantment/EnchantmentHelper runIterationOnItem~
 equip net/minecraft/world/item/enchantment/Enchantment getSlotItems
 wall net/minecraft/world/entity/Entity isInWall
 wall net/minecraft/world/entity/LivingEntity isInWall
+//#endif
+//#if >=1.18
 //#if <26.3
 spawn net/minecraft/world/level/NaturalSpawner @getRoughBiome
 spawn net/minecraft/world/level/NaturalSpawner getRoughBiome
 //#endif
+//#endif
 chunks net/minecraft/server/level/ServerChunkCache hasChunk
+//#if >=1.18
 walls net/minecraft/world/level/CollisionGetter noBlockCollision~Entity,AABB,boolean|noCollision~Entity,AABB,boolean|noCollision~Entity,AABB -
 walls net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase initCache -
 walls net/minecraft/world/level/block/LiquidBlock getCollisionShape
@@ -100,17 +113,94 @@ walls net/minecraft/world/phys/shapes/VoxelShape findIndex
 walls net/minecraft/world/phys/shapes/VoxelShape min~Axis
 walls net/minecraft/world/phys/shapes/VoxelShape max~Axis
 walls net/minecraft/world/phys/shapes/ArrayVoxelShape getCoords
+//#endif
+//#if >=1.16
 attr net/minecraft/world/entity/ai/attributes/AttributeMap *
+//#endif
+//#if >=1.18
 spawn net/minecraft/world/level/LocalMobCapCalculator addMob -
 spawn net/minecraft/server/level/ChunkMap getPlayersCloseForSpawning -
 spawn net/minecraft/server/level/ChunkHolder updateFutures -
 spawn net/minecraft/server/level/ServerChunkCache getFullChunk
+//#endif
+//#if >=1.18
 boxes net/minecraft/world/entity/Entity getBoundingBox
 boxes net/minecraft/world/entity/Entity setBoundingBox
 boxes net/minecraft/world/level/entity/EntitySection getEntities~AABB,AbortableIterationConsumer|getEntities~AABB,Consumer
 items net/minecraft/world/level/block/entity/HopperBlockEntity getItemsAtAndAbove
 items net/minecraft/world/level/block/entity/Hopper *
+//#endif
+//#if >=1.18
 spawn net/minecraft/world/level/biome/MobSpawnSettings getMobSpawnCost -
+//#endif
 //#if >=26.1
 brain net/minecraft/world/entity/ai/memory/MemorySlot *
+//#endif
+# ---- 1.17.1 まで: 当たり判定は、途中の計算ごとにストリームを作る古い作り。Entity.collide を丸ごと代わりに計算する
+//#if <1.18
+ver net/minecraft/world/level/chunk/LevelChunk setBlockState -
+collide net/minecraft/world/entity/Entity collide
+collide net/minecraft/world/entity/Entity collideBoundingBoxHeuristically
+collide net/minecraft/world/entity/Entity collideBoundingBoxLegacy
+collide net/minecraft/world/entity/Entity collideBoundingBox
+collide net/minecraft/world/level/EntityGetter getEntityCollisions
+collide net/minecraft/world/level/chunk/LevelChunk getBlockState
+collide net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase getCollisionShape~BlockGetter,BlockPos
+collide net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase getCollisionShape~BlockGetter,BlockPos,CollisionContext
+collide net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase initCache -
+collide net/minecraft/world/level/block/state/BlockBehaviour getCollisionShape
+collide net/minecraft/world/phys/shapes/EntityCollisionContext *
+//#if >=1.16
+collide net/minecraft/world/level/block/LiquidBlock getCollisionShape
+//#endif
+collide net/minecraft/world/phys/shapes/Shapes collide~Axis,AABB,Stream,double
+collide net/minecraft/world/phys/shapes/Shapes collide~Axis,AABB,LevelReader,double,CollisionContext,Stream
+collide net/minecraft/world/phys/shapes/Shapes collide~AABB,LevelReader,double,CollisionContext,AxisCycle,Stream
+collide net/minecraft/world/phys/shapes/Shapes lastC
+collide net/minecraft/world/phys/shapes/Shapes joinIsNotEmpty~VoxelShape,VoxelShape,BooleanOp
+collide net/minecraft/world/phys/shapes/VoxelShape collideX
+collide net/minecraft/world/phys/shapes/VoxelShape collide
+collide net/minecraft/world/phys/shapes/VoxelShape move~double,double,double
+collide net/minecraft/world/phys/shapes/VoxelShape isEmpty
+collide net/minecraft/world/phys/shapes/VoxelShape findIndex
+collide net/minecraft/world/phys/shapes/VoxelShape min~Axis
+collide net/minecraft/world/phys/shapes/VoxelShape max~Axis
+collide net/minecraft/world/phys/shapes/ArrayVoxelShape getCoords
+//#if >=1.16
+collide net/minecraft/world/level/CollisionSpliterator *
+//#endif
+//#if >=1.15
+collide net/minecraft/world/level/CollisionGetter getBlockCollisions~Entity,AABB
+walls net/minecraft/world/level/CollisionGetter getCollisions
+walls net/minecraft/world/level/Level getChunkForCollisions
+//#else
+collide net/minecraft/world/level/LevelReader getBlockCollisions~Entity,AABB
+walls net/minecraft/world/level/LevelReader getCollisions
+//#endif
+//#if <1.16.2
+entities net/minecraft/world/entity/Entity getCollideBox
+entities net/minecraft/world/entity/Entity getCollideAgainstBox
+//#endif
+//#if <1.16
+walls net/minecraft/world/level/CollisionGetter noCollision~Entity,AABB,Set
+//#else
+walls net/minecraft/world/level/CollisionGetter noCollision~Entity,AABB,Predicate
+//#endif
+//#endif
+//#if <1.17
+entities net/minecraft/util/ClassInstanceMultiMap *
+entities net/minecraft/world/level/chunk/LevelChunk getEntities~Entity,AABB,List,Predicate
+//#endif
+//#if >=1.21.5
+inside net/minecraft/world/entity/Entity checkInsideBlocks~List,StepBasedCollector
+//#if >=1.21.6
+inside net/minecraft/world/entity/Entity checkInsideBlocks~Vec3,Vec3,StepBasedCollector,LongSet,int|checkInsideBlocks~Vec3,Vec3,StepBasedCollector,LongSet
+//#endif
+inside net/minecraft/world/entity/Entity @onInsideBlock
+inside net/minecraft/world/entity/Entity applyEffectsFromBlocks~List|applyEffectsFromBlocks~List,boolean
+inside net/minecraft/world/entity/Entity makeBoundingBox~Vec3
+inside net/minecraft/world/entity/Entity$Movement to
+inside net/minecraft/world/entity/InsideBlockEffectApplier$StepBasedCollector *
+inside net/minecraft/world/level/BlockGetter forEachBlockIntersectedBetween
+inside net/minecraft/world/level/BlockGetter addCollisionsAlongTravel
 //#endif

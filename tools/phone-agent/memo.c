@@ -33,8 +33,15 @@ static jclass JNICALL define(JNIEnv *env, jclass self, jobject loader, jstring n
     return k;
 }
 
-static jboolean JNICALL link_module(JNIEnv *env, jclass self, jobject loader, jstring pkg, jobject to) {
+static jboolean JNICALL link_module(JNIEnv *env, jclass self, jobject loader, jstring pkg, jclass ours) {
     (void) self;
+    /* Java 8 にはモジュールがない */
+    jint version;
+    if ((*jvmti)->GetVersionNumber(jvmti, &version) != JVMTI_ERROR_NONE) return JNI_FALSE;
+    if ((version & JVMTI_VERSION_MASK_MAJOR) >> JVMTI_VERSION_SHIFT_MAJOR < 9) return JNI_TRUE;
+    jobject to = (*env)->CallObjectMethod(env, ours,
+        (*env)->GetMethodID(env, (*env)->FindClass(env, "java/lang/Class"), "getModule", "()Ljava/lang/Module;"));
+    if (to == NULL || (*env)->ExceptionCheck(env)) return JNI_FALSE;
     const char *p = (*env)->GetStringUTFChars(env, pkg, NULL);
     if (p == NULL) return JNI_FALSE;
     jobject from = NULL;
@@ -58,9 +65,13 @@ static jclass load_patcher(JNIEnv *env, const char *jar) {
     u = (*env)->CallObjectMethod(env, u, (*env)->GetMethodID(env, uri, "toURL", "()Ljava/net/URL;"));
     if ((*env)->ExceptionCheck(env)) return NULL;
     jobjectArray all = (*env)->NewObjectArray(env, 1, url, u);
+    /* Java だけが見えるクラスローダー（getPlatformClassLoader は Java 8 にはない） */
     jobject parent = (*env)->CallStaticObjectMethod(env, loader,
-        (*env)->GetStaticMethodID(env, loader, "getPlatformClassLoader", "()Ljava/lang/ClassLoader;"));
-    if (all == NULL || (*env)->ExceptionCheck(env)) return NULL;
+        (*env)->GetStaticMethodID(env, loader, "getSystemClassLoader", "()Ljava/lang/ClassLoader;"));
+    if (all == NULL || parent == NULL || (*env)->ExceptionCheck(env)) return NULL;
+    parent = (*env)->CallObjectMethod(env, parent,
+        (*env)->GetMethodID(env, loader, "getParent", "()Ljava/lang/ClassLoader;"));
+    if ((*env)->ExceptionCheck(env)) return NULL;
     jobject l = (*env)->NewObject(env, urls,
         (*env)->GetMethodID(env, urls, "<init>", "([Ljava/net/URL;Ljava/lang/ClassLoader;)V"), all, parent);
     jstring name = (*env)->NewStringUTF(env, "tinymemo.Patcher");
@@ -73,7 +84,7 @@ void memo_start(jvmtiEnv *ti, JNIEnv *env, const char *jar) {
     if ((*env)->PushLocalFrame(env, 32) != 0) { failed(env); return; }
     static const JNINativeMethod natives[] = {
         {"define", "(Ljava/lang/ClassLoader;Ljava/lang/String;[B)Ljava/lang/Class;", (void *) define},
-        {"link", "(Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/Module;)Z", (void *) link_module},
+        {"link", "(Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/Class;)Z", (void *) link_module},
     };
     jvmti = ti;
     jclass k = load_patcher(env, jar);

@@ -35,10 +35,8 @@ object PhoneAgent {
         phone(ctx, cfg, major, instanceDir) + listOfNotNull(terrain(ctx, cfg, major, instanceDir))
 
     private fun phone(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): List<String> = runCatching {
-        // エージェントは JVMTI 11 以降が前提。Java 8 では何もしないので付けない
-        if (major < 11) return emptyList()
         val lib = install(ctx, LIB)
-        val memo = if (usesParts(cfg, major)) runCatching { install(ctx, MEMO).takeIf { knowsMemo(it, cfg) } }.getOrNull() else null
+        val memo = if (usesMemo(cfg)) runCatching { install(ctx, MEMO).takeIf { knowsMemo(it, cfg) } }.getOrNull() else null
         listOfNotNull(memo?.let { memoArgs(lib, it, cfg) }, listOf(LaunchArgs.agent(lib))).firstOrNull { args ->
             usable.getOrPut(major to args.joinToString(" ")) { runs(emptyList(), Paths.jreHome(ctx, major), instanceDir, *args.toTypedArray()) }
         }
@@ -53,7 +51,7 @@ object PhoneAgent {
 
     /** 地形の計算を速くする部品。GPUが使えない端末では、同じ計算をCPUで行う */
     private fun terrain(ctx: Context, cfg: InstanceConfig, major: Int, instanceDir: File): String? = runCatching {
-        if (!usesParts(cfg, major)) return null
+        if (!usesTerrain(cfg, major)) return null
         val lib = install(ctx, TERRAIN)
         val jar = install(ctx, TERRAIN_JAR)
         if (!knows(jar, cfg.mcVersion)) return null
@@ -61,9 +59,13 @@ object PhoneAgent {
         arg.takeIf { usable.getOrPut(major to arg) { loads(Paths.jreHome(ctx, major), arg, instanceDir) } }
     }.getOrNull()
 
-    /** 版ごとの部品（地形と、計算の使い回し）のクラスは Java 17 用。Paper 系は中の作りが違うので付けない */
-    internal fun usesParts(cfg: InstanceConfig, major: Int): Boolean = major >= 17 &&
-        cfg.type in setOf(ServerType.VANILLA, ServerType.FABRIC, ServerType.FORGE, ServerType.NEOFORGE)
+    private val STANDARD = setOf(ServerType.VANILLA, ServerType.FABRIC, ServerType.FORGE, ServerType.NEOFORGE)
+
+    /** 地形の部品のクラスは Java 17 用。Paper 系は地形の作りが違うので付けない */
+    internal fun usesTerrain(cfg: InstanceConfig, major: Int): Boolean = major >= 17 && cfg.type in STANDARD
+
+    /** 計算の使い回しは、Paper が作り直していない所だけなら Paper と Purpur でも使える */
+    internal fun usesMemo(cfg: InstanceConfig): Boolean = cfg.type in STANDARD || cfg.type in setOf(ServerType.PAPER, ServerType.PURPUR)
 
     /** 対応する版は部品の中に入っている。版が増えても、アプリ側に一覧を持たなくてよい */
     internal fun knows(jar: File, version: String): Boolean = ZipFile(jar).use { it.getEntry("$version/targets.txt") != null }

@@ -1,84 +1,116 @@
-# 省略 クラス メソッド 指紋（Forge 1.20.1-47.4.32 で採取。-Dtiny.memo.print=true で表示）
-# 指紋はカンマ区切りで複数書ける。「-」は入口に足すだけで、中身が何でも結果に関わらないもの
-# 2つ目の指紋は ModernFix 入り（値を作る時期が変わるだけで、返す値は同じ）
+# 省略 クラス メソッド（指紋は組み立てのときに、公式のクラスから版ごとに作る）
+# メソッドの「a|b」は最初にあるもの、「@名前」はそれを呼んでいるメソッド、「*」は全部。
+# 4つ目の「-」は入口に足すだけで、中身が何でも結果に関わらないもの
 ver net/minecraft/world/level/chunk/PalettedContainer writers ok
-ver net/minecraft/world/level/chunk/LevelChunkSection m_62982_ bd7b998b18009ab6
-ver net/minecraft/world/level/chunk/LevelChunkSection m_63019_ c5d0169ee57bb052
-ver net/minecraft/world/level/chunk/LevelChunk m_62913_ -
-ver net/minecraft/server/MinecraftServer m_130011_ -
-fluid net/minecraft/world/entity/Entity updateFluidHeightAndDoFluidPushing(Ljava/util/function/Predicate;)V ed429675dfb207aa
-fluid net/minecraft/world/level/Level m_6425_ 10a2b2b90cc55738
-fluid net/minecraft/world/level/chunk/LevelChunk m_6425_ 6dbb4412d70e1419
-fluid net/minecraft/world/level/chunk/LevelChunk m_62814_ ed67a9297b25b388
-fluid net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase m_60819_ 2edc09d644597a14,7fac6359ab586506
-collide net/minecraft/world/entity/Entity m_198894_ 88f9f2800c33463
-collide net/minecraft/world/entity/Entity m_198900_ 771a88ab1de2e87a
-collide net/minecraft/world/level/CollisionGetter * 862f3bb1adfc266
-collide net/minecraft/world/level/BlockCollisions * 89cc80e31bfb3401
-collide net/minecraft/world/level/chunk/LevelChunk m_8055_ 82a9219d81360b02
-collide net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase m_60742_ 3c342c6c983f8d7d
-collide net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase m_60812_ f0bb57a05ae56c7d,a59d6630721c67bc
-collide net/minecraft/world/level/block/state/BlockBehaviour m_5939_ dc26cfd4f76d196
-collide net/minecraft/world/phys/shapes/EntityCollisionContext * 848413357ab1960
-entities net/minecraft/world/entity/Entity m_20272_ 2a2a666b647b7695
-entities net/minecraft/world/entity/Entity m_5829_ 6813a673929d5bee
-entities net/minecraft/world/entity/Entity m_7337_ 514b0e9445cfeba1
-entities net/minecraft/world/level/EntityGetter m_183134_ c840c13b404c4bb3
-entities net/minecraft/world/level/Level m_6249_ af29d10f1002857b
-entities net/minecraft/world/level/entity/EntitySection * 65fb4ebe945fbd19
-entities net/minecraft/world/level/entity/LevelEntityGetterAdapter * 82d16cdc9f4a6804
-blockentity net/minecraft/world/level/chunk/LevelChunk$BoundTickingBlockEntity m_142224_ 5155a51bf14d0f3d
-blockentity net/minecraft/world/level/chunk/LevelChunk m_8055_ 82a9219d81360b02
-poi net/minecraft/world/entity/ai/village/poi/PoiManager m_27117_ babf4088931b59b6
-poi net/minecraft/world/level/chunk/storage/SectionStorage * 8cb3cbcf46ab86f2
-spawn net/minecraft/world/level/NaturalSpawner m_186524_ 5a26540b053f2e9a
-sync net/minecraft/network/syncher/SynchedEntityData m_135379_ 8dfc6f27a73fddab
-sync net/minecraft/network/syncher/SynchedEntityData m_135372_ f2c3c25adb98e533
-tick net/minecraft/server/level/ServerLevel m_8714_ 851e4a67020c6e14
-tick net/minecraft/world/level/chunk/LevelChunk m_62913_ -
-tick net/minecraft/world/level/chunk/LevelChunkSection m_62991_ 13abc6f1526ac4be
-tick net/minecraft/world/level/chunk/LevelChunkSection m_63014_ fcb2f8a0e138db93
-chunks net/minecraft/server/level/ServerChunkCache m_8488_ 7bce223876778f09
-chunks net/minecraft/server/level/ServerChunkCache m_7587_ 696345be9629b7c0,b7c25c3169877336
-chunks net/minecraft/server/level/ServerChunkCache m_7131_ dbd3cfc0e12e5848
-brain net/minecraft/world/entity/ai/Brain * ee0b090294fdaddd
-brain net/minecraft/world/entity/ai/behavior/Behavior * c74c045908387d8
-goals net/minecraft/world/entity/ai/goal/GoalSelector * 5119cc384dbbc16a
-goals net/minecraft/world/entity/ai/goal/WrappedGoal * 8b40d0abc7453180
-goals net/minecraft/world/entity/ai/goal/Goal m_7021_ -
-equip net/minecraft/core/NonNullList * e904262ea8b72a74
-equip net/minecraft/world/entity/Entity m_5830_ -
-equip net/minecraft/world/entity/Mob m_6844_ 4f5ec53f9151ccc6
-equip net/minecraft/world/entity/LivingEntity m_21319_ 164549e797ed8df6
-equip net/minecraft/world/entity/LivingEntity m_246525_ cdb8896fb6a7d27b
-equip net/minecraft/world/item/enchantment/EnchantmentHelper m_44836_ 873ac316eaa7a024
-equip net/minecraft/world/item/enchantment/Enchantment m_44684_ 97dfbada27349415
-wall net/minecraft/world/entity/Entity m_5830_ 952e293d51eb300
-wall net/minecraft/world/entity/LivingEntity m_5830_ 5c39d6e0f7601afa
-spawn net/minecraft/world/level/NaturalSpawner m_274265_ 46d9ca2688d8eb26
-spawn net/minecraft/world/level/NaturalSpawner m_47095_ a66ca6d61e2b4733
-chunks net/minecraft/server/level/ServerChunkCache m_5563_ 4d6fedb6a85a7fd2
-walls net/minecraft/world/level/CollisionGetter m_45756_ -
-walls net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase m_60611_ -
-walls net/minecraft/world/level/block/LiquidBlock m_5939_ 79fe7026e1e58840
-walls net/minecraft/world/level/Level m_7925_ 1bbcec949f0beb66
-walls net/minecraft/world/phys/shapes/Shapes m_193135_ 822609bdbeb2fc3e
-walls net/minecraft/world/phys/shapes/Shapes m_83157_ 5d9158e2a0a532a
-walls net/minecraft/world/phys/shapes/VoxelShape m_83245_ 279485c9b242ddc9
-walls net/minecraft/world/phys/shapes/VoxelShape m_83259_ 8a7f83383d86864c
-walls net/minecraft/world/phys/shapes/VoxelShape m_83216_ afecba3a2a233dbf
-walls net/minecraft/world/phys/shapes/VoxelShape m_83281_ ebe57b5bc75fbb3a
-walls net/minecraft/world/phys/shapes/VoxelShape m_6595_ 943235e22751b021
-walls net/minecraft/world/phys/shapes/VoxelShape m_83288_ 7f35af5da6ef96de
-walls net/minecraft/world/phys/shapes/VoxelShape m_83297_ 2cf3e429ef7815c7
-walls net/minecraft/world/phys/shapes/ArrayVoxelShape m_7700_ c7ff7965e930344a
-attr net/minecraft/world/entity/ai/attributes/AttributeMap * 58a448bf763bd683
-spawn net/minecraft/world/level/LocalMobCapCalculator m_186512_ -
-spawn net/minecraft/server/level/ChunkMap m_183888_ -
-spawn net/minecraft/server/level/ChunkHolder m_143003_ -
-spawn net/minecraft/server/level/ServerChunkCache m_8370_ 951d6399ab39c2b1
-boxes net/minecraft/world/entity/Entity m_20191_ 2d141a39022c1cd2
-boxes net/minecraft/world/entity/Entity m_20011_ c2a51c0dc7afabb
-boxes net/minecraft/world/level/entity/EntitySection m_260830_ 62d2e93482a56043
-items net/minecraft/world/level/block/entity/HopperBlockEntity m_155589_ f64ef005b37c8647
-items net/minecraft/world/level/block/entity/Hopper * 108e2f5adce90382
+ver net/minecraft/world/level/chunk/LevelChunkSection getBlockState
+ver net/minecraft/world/level/chunk/LevelChunkSection getStates
+ver net/minecraft/world/level/chunk/LevelChunk setLoaded -
+ver net/minecraft/server/MinecraftServer runServer -
+//#if <26.1
+fluid net/minecraft/world/entity/Entity updateFluidHeightAndDoFluidPushing(Ljava/util/function/Predicate;)V|updateFluidHeightAndDoFluidPushing()V|updateFluidHeightAndDoFluidPushing(Z)V|updateFluidHeightAndDoFluidPushing
+//#else
+fluid net/minecraft/world/entity/Entity updateFluidInteraction
+fluid net/minecraft/world/entity/EntityFluidInteraction *
+//#endif
+fluid net/minecraft/world/level/Level getFluidState
+fluid net/minecraft/world/level/chunk/LevelChunk getFluidState~BlockPos
+fluid net/minecraft/world/level/chunk/LevelChunk getFluidState~int,int,int
+fluid net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase getFluidState
+collide net/minecraft/world/entity/Entity collideBoundingBox~Entity,Vec3,AABB,Level,List
+//#if >=1.21
+collide net/minecraft/world/entity/Entity collectColliders|collectCollidersIgnoringWorldBorder~Entity,Level,List,AABB
+//#endif
+collide net/minecraft/world/entity/Entity collideWithShapes
+collide net/minecraft/world/level/CollisionGetter *
+collide net/minecraft/world/level/BlockCollisions *
+collide net/minecraft/world/level/chunk/LevelChunk getBlockState
+collide net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase getCollisionShape~BlockGetter,BlockPos
+collide net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase getCollisionShape~BlockGetter,BlockPos,CollisionContext
+collide net/minecraft/world/level/block/state/BlockBehaviour getCollisionShape
+collide net/minecraft/world/phys/shapes/EntityCollisionContext *
+entities net/minecraft/world/entity/Entity collide
+entities net/minecraft/world/entity/Entity canBeCollidedWith
+entities net/minecraft/world/entity/Entity canCollideWith
+entities net/minecraft/world/level/EntityGetter getEntityCollisions
+entities net/minecraft/world/level/Level getEntities~Entity,AABB,Predicate
+entities net/minecraft/world/level/entity/EntitySection *
+entities net/minecraft/world/level/entity/LevelEntityGetterAdapter *
+blockentity net/minecraft/world/level/chunk/LevelChunk$BoundTickingBlockEntity tick
+blockentity net/minecraft/world/level/chunk/LevelChunk getBlockState
+poi net/minecraft/world/entity/ai/village/poi/PoiManager getInChunk
+poi net/minecraft/world/level/chunk/storage/SectionStorage *
+spawn net/minecraft/world/level/NaturalSpawner createState
+//#if <1.20.5
+sync net/minecraft/network/syncher/SynchedEntityData getItem
+sync net/minecraft/network/syncher/SynchedEntityData define
+//#endif
+tick net/minecraft/server/level/ServerLevel tickChunk
+tick net/minecraft/world/level/chunk/LevelChunk setLoaded -
+tick net/minecraft/world/level/chunk/LevelChunkSection setBlockState~int,int,int,BlockState,boolean
+tick net/minecraft/world/level/chunk/LevelChunkSection isRandomlyTicking
+chunks net/minecraft/server/level/ServerChunkCache clearCache
+chunks net/minecraft/server/level/ServerChunkCache getChunk~int,int,ChunkStatus,boolean
+chunks net/minecraft/server/level/ServerChunkCache getChunkNow
+brain net/minecraft/world/entity/ai/Brain *
+brain net/minecraft/world/entity/ai/behavior/Behavior *
+goals net/minecraft/world/entity/ai/goal/GoalSelector *
+goals net/minecraft/world/entity/ai/goal/WrappedGoal *
+goals net/minecraft/world/entity/ai/goal/Goal setFlags -
+//#if <1.21.5
+equip net/minecraft/core/NonNullList *
+//#else
+equip net/minecraft/world/entity/EntityEquipment *
+equip net/minecraft/world/entity/LivingEntity getItemBySlot
+//#endif
+equip net/minecraft/world/entity/Entity isInWall -
+//#if <1.21.5
+equip net/minecraft/world/entity/Mob getItemBySlot
+//#endif
+equip net/minecraft/world/entity/LivingEntity collectEquipmentChanges
+//#if >=1.19.3
+equip net/minecraft/world/entity/LivingEntity equipmentHasChanged
+//#endif
+equip net/minecraft/world/item/enchantment/EnchantmentHelper getEnchantmentLevel~Enchantment,LivingEntity|getEnchantmentLevel~Holder,LivingEntity
+//#if >=1.21
+equip net/minecraft/world/item/enchantment/EnchantmentHelper runIterationOnEquipment
+equip net/minecraft/world/item/enchantment/EnchantmentHelper runIterationOnItem~ItemStack,EquipmentSlot,LivingEntity,EnchantmentInSlotVisitor
+//#endif
+equip net/minecraft/world/item/enchantment/Enchantment getSlotItems
+wall net/minecraft/world/entity/Entity isInWall
+wall net/minecraft/world/entity/LivingEntity isInWall
+//#if <26.3
+spawn net/minecraft/world/level/NaturalSpawner @getRoughBiome
+spawn net/minecraft/world/level/NaturalSpawner getRoughBiome
+//#endif
+chunks net/minecraft/server/level/ServerChunkCache hasChunk
+walls net/minecraft/world/level/CollisionGetter noBlockCollision~Entity,AABB,boolean|noCollision~Entity,AABB,boolean|noCollision~Entity,AABB -
+walls net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase initCache -
+walls net/minecraft/world/level/block/LiquidBlock getCollisionShape
+walls net/minecraft/world/level/Level getChunkForCollisions
+walls net/minecraft/world/phys/shapes/Shapes collide
+walls net/minecraft/world/phys/shapes/Shapes joinIsNotEmpty~VoxelShape,VoxelShape,BooleanOp
+walls net/minecraft/world/phys/shapes/VoxelShape collideX
+walls net/minecraft/world/phys/shapes/VoxelShape collide
+walls net/minecraft/world/phys/shapes/VoxelShape move~double,double,double
+//#if >=1.21.5
+walls net/minecraft/world/phys/shapes/VoxelShape move~Vec3i
+//#endif
+walls net/minecraft/world/phys/shapes/VoxelShape isEmpty
+walls net/minecraft/world/phys/shapes/VoxelShape findIndex
+walls net/minecraft/world/phys/shapes/VoxelShape min~Axis
+walls net/minecraft/world/phys/shapes/VoxelShape max~Axis
+walls net/minecraft/world/phys/shapes/ArrayVoxelShape getCoords
+attr net/minecraft/world/entity/ai/attributes/AttributeMap *
+spawn net/minecraft/world/level/LocalMobCapCalculator addMob -
+spawn net/minecraft/server/level/ChunkMap getPlayersCloseForSpawning -
+spawn net/minecraft/server/level/ChunkHolder updateFutures -
+spawn net/minecraft/server/level/ServerChunkCache getFullChunk
+boxes net/minecraft/world/entity/Entity getBoundingBox
+boxes net/minecraft/world/entity/Entity setBoundingBox
+boxes net/minecraft/world/level/entity/EntitySection getEntities~AABB,AbortableIterationConsumer|getEntities~AABB,Consumer
+items net/minecraft/world/level/block/entity/HopperBlockEntity getItemsAtAndAbove
+items net/minecraft/world/level/block/entity/Hopper *
+spawn net/minecraft/world/level/biome/MobSpawnSettings getMobSpawnCost -
+//#if >=26.1
+brain net/minecraft/world/entity/ai/memory/MemorySlot *
+//#endif

@@ -36,10 +36,10 @@ final class Walls {
 
         Fixed(VoxelShape s) {
             shape = s;
-            box = s.f_83211_.m_82828_() == 1 && s.f_83211_.m_82845_() == 1 && s.f_83211_.m_82852_() == 1;
+            box = s.shape.getXSize() == 1 && s.shape.getYSize() == 1 && s.shape.getZSize() == 1;
             for (int a = 0; a < 3; a++) {
-                at[a] = s.m_83288_(AXES[a]);
-                at[a + 3] = s.m_83297_(AXES[a]);
+                at[a] = s.min(AXES[a]);
+                at[a + 3] = s.max(AXES[a]);
             }
         }
     }
@@ -59,8 +59,8 @@ final class Walls {
         if (k == null) {
             k = VARIES;
             if (Memo.fixedShape(b)) {
-                VoxelShape s = b.m_60812_(EmptyBlockGetter.INSTANCE, BlockPos.f_121853_);
-                k = s == Shapes.m_83144_() ? CUBE : s.m_83281_() ? EMPTY : new Fixed(s);
+                VoxelShape s = b.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+                k = s == Shapes.block() ? CUBE : s.isEmpty() ? EMPTY : new Fixed(s);
             }
             slot.tiny$set(k);
         }
@@ -68,7 +68,7 @@ final class Walls {
     }
 
     /** 隣のマスまではみ出す形か、動いているピストン。1つもない区画では、外側1マスを見なくてよい */
-    static boolean wide(BlockState b) { return b.m_60779_() || b.m_60713_(Blocks.f_50110_); }
+    static boolean wide(BlockState b) { return b.hasLargeCollisionShape() || b.is(Blocks.MOVING_PISTON); }
 
     private static int floor(double d) { return (int) Math.floor(d); }
 
@@ -88,21 +88,21 @@ final class Walls {
     /** q に重なる壁を、元の計算と同じ順に集める。元の計算に任せるべきなら false */
     private static boolean find(Level l, Entity e, AABB q, boolean first) {
         n = 0;
-        if (e != null && Memo.standsOnFluid(e) || l.m_46659_()) return false;
-        double a = q.f_82288_, b = q.f_82289_, c = q.f_82290_, d = q.f_82291_, f = q.f_82292_, g = q.f_82293_;
+        if (e != null && Memo.special(e) || l.isDebug()) return false;
+        double a = q.minX, b = q.minY, c = q.minZ, d = q.maxX, f = q.maxY, g = q.maxZ;
         if (!(d - a > 2 * TINY && f - b > 2 * TINY && g - c > 2 * TINY)) return false;
         int x0 = floor(a - TINY) - 1, y0 = floor(b - TINY) - 1, z0 = floor(c - TINY) - 1, x1 = floor(d + TINY) + 1, y1 = floor(f + TINY) + 1, z1 = floor(g + TINY) + 1;
         int cx = x0 >> 4, cy = y0 >> 4, cz = z0 >> 4, w = (x1 >> 4) - cx, h = (y1 >> 4) - cy, t = (z1 >> 4) - cz;
         if (w >= SPAN || h >= SPAN || t >= SPAN) return false;
         boolean any = false, wide = false;
         for (int i = 0; i <= w; i++) for (int k = 0; k <= t; k++) {
-            LevelChunk chunk = l.m_7726_().m_7131_(cx + i, cz + k);
+            LevelChunk chunk = l.getChunkSource().getChunkNow(cx + i, cz + k);
             if (chunk == null) return false;
-            LevelChunkSection[] all = chunk.m_7103_();
-            int min = chunk.m_151560_();
+            LevelChunkSection[] all = chunk.getSections();
+            int min = chunk.getMinSection();
             for (int j = 0; j <= h; j++) {
                 int s = cy + j - min;
-                LevelChunkSection found = s < 0 || s >= all.length || all[s].m_188008_() ? null : all[s];
+                LevelChunkSection found = s < 0 || s >= all.length || all[s].hasOnlyAir() ? null : all[s];
                 sections[(j * SPAN + k) * SPAN + i] = found;
                 if (found == null) continue;
                 any = true;
@@ -121,11 +121,11 @@ final class Walls {
                 if (type == 3) continue;
                 LevelChunkSection s = sections[row + (x >> 4)];
                 if (s == null) continue;
-                BlockState state = s.m_62982_(x & 15, y & 15, z & 15);
+                BlockState state = s.getBlockState(x & 15, y & 15, z & 15);
                 Object kind = kind(state);
-                if (kind == EMPTY || type == 1 && !state.m_60779_() || type == 2 && !state.m_60713_(Blocks.f_50110_)) continue;
+                if (kind == EMPTY || type == 1 && !state.hasLargeCollisionShape() || type == 2 && !state.is(Blocks.MOVING_PISTON)) continue;
                 VoxelShape shape;
-                if (kind == CUBE) shape = Shapes.m_83144_();
+                if (kind == CUBE) shape = Shapes.block();
                 else if (kind instanceof Fixed k) {
                     double[] r = k.at;
                     double ga = Math.min(d - (x + r[0]), x + r[3] - a), gb = Math.min(f - (y + r[1]), y + r[4] - b), gc = Math.min(g - (z + r[2]), z + r[5] - c);
@@ -138,17 +138,17 @@ final class Walls {
                     }
                     shape = k.shape;
                 } else {
-                    if (context == null) context = e == null ? CollisionContext.m_82749_() : CollisionContext.m_82750_(e);
-                    shape = state.m_60742_(l, pos.m_122178_(x, y, z), context);
+                    if (context == null) context = e == null ? CollisionContext.empty() : CollisionContext.of(e);
+                    shape = state.getCollisionShape(l, pos.set(x, y, z), context);
                 }
-                if (shape == Shapes.m_83144_()) {
-                    if (!q.m_82314_(x, y, z, x + 1.0, y + 1.0, z + 1.0)) continue;
+                if (shape == Shapes.block()) {
+                    if (!q.intersects(x, y, z, x + 1.0, y + 1.0, z + 1.0)) continue;
                     add(x, y, z, null, x, y, z, x + 1.0, y + 1.0, z + 1.0);
                 } else {
-                    if (shape.m_83281_()) continue;
-                    shape = shape.m_83216_(x, y, z);
-                    if (self == null) self = Shapes.m_83064_(q);
-                    if (!Shapes.m_83157_(shape, self, BooleanOp.f_82689_)) continue;
+                    if (shape.isEmpty()) continue;
+                    shape = shape.move(x, y, z);
+                    if (self == null) self = Shapes.create(q);
+                    if (!Shapes.joinIsNotEmpty(shape, self, BooleanOp.AND)) continue;
                     add(x, y, z, shape, 0, 0, 0, 0, 0, 0);
                 }
                 if (first) return true;
@@ -174,7 +174,7 @@ final class Walls {
             VoxelShape s = other[i];
             if (s != null) {
                 if (mine == null) mine = new AABB(me[0], me[1], me[2], me[3], me[4], me[5]);
-                by = s.m_83259_(AXES[a], mine, by);
+                by = s.collide(AXES[a], mine, by);
                 continue;
             }
             if (!(me[b] + TINY < box[k + b + 3] && me[b + 3] - TINY >= box[k + b] && me[c] + TINY < box[k + c + 3] && me[c + 3] - TINY >= box[k + c])) continue;
@@ -196,11 +196,17 @@ final class Walls {
         if (busy) return null;
         busy = true;
         try {
-            if (!find(l, e, b.m_82369_(m), false)) return null;
+            if (!find(l, e, b.expandTowards(m), false)) return null;
             if (n == 0) return m;
-            me[0] = b.f_82288_; me[1] = b.f_82289_; me[2] = b.f_82290_; me[3] = b.f_82291_; me[4] = b.f_82292_; me[5] = b.f_82293_;
+            me[0] = b.minX; me[1] = b.minY; me[2] = b.minZ; me[3] = b.maxX; me[4] = b.maxY; me[5] = b.maxZ;
             mine = null;
-            double x = m.f_82479_, y = m.f_82480_, z = m.f_82481_;
+            double x = m.x, y = m.y, z = m.z;
+//#if >=1.21.5
+            // 動かない向きは、-0.0 でも 0.0 になる
+            if (x == 0) x = 0;
+            if (y == 0) y = 0;
+            if (z == 0) z = 0;
+//#endif
             if (y != 0 && (y = collide(1, y)) != 0) shift(1, y);
             boolean zFirst = Math.abs(x) < Math.abs(z);
             if (zFirst && z != 0 && (z = collide(2, z)) != 0) shift(2, z);
@@ -235,7 +241,7 @@ final class Walls {
             int best = -1;
             double least = Double.MAX_VALUE;
             for (int i = 0; i < n; i++) {
-                double d = pos.m_122178_(where[i * 3], where[i * 3 + 1], where[i * 3 + 2]).m_203193_(e.m_20182_());
+                double d = pos.set(where[i * 3], where[i * 3 + 1], where[i * 3 + 2]).distToCenterSqr(e.position());
                 if (d < least || d == least && (best < 0 || order(best, i) < 0)) {
                     best = i;
                     least = d;

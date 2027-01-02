@@ -14,6 +14,7 @@ Run a Minecraft: Java Edition server on a single Android phone. No PC, no root, 
 - Servers: Vanilla, Paper, Purpur, Folia, Gale, Fabric, Forge (1.6.1+), NeoForge (1.20.1+)
 - Minecraft versions: Vanilla 1.2.5 and later, including 1.7.10, 1.8.9, 1.12.2 and 1.16.5
 - Invite friends through playit.gg after signing in once
+- Automatic performance work with no mods to install: lighter mob, collision, hopper and spawning logic on Vanilla, Fabric, Forge and NeoForge 1.18 to 26.4.1
 - Console, files, plugins and mods, datapacks, backups, player management
 - Requires Android 8.0+ on `arm64-v8a`
 

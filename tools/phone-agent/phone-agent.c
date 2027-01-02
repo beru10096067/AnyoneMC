@@ -58,6 +58,11 @@ static void JNICALL on_class(jvmtiEnv *ti, JNIEnv *env, jclass redefined, jobjec
     (void) redefined; (void) domain;
     if (loader == NULL || name == NULL) return;
     memo_class(ti, env, loader, name, len, data, new_len, new_data);
+    unsigned char *memo = *new_data;
+    if (memo != NULL) {
+        data = memo;
+        len = *new_len;
+    }
     jlong from, to;
     if (strcmp(name, WATCHER) == 0) {
         from = 1000; to = 100000000;
@@ -74,6 +79,7 @@ static void JNICALL on_class(jvmtiEnv *ti, JNIEnv *env, jclass redefined, jobjec
         for (int i = 0; i < 8; i++) out[at + i] = (unsigned char) (to >> (56 - 8 * i));
         *new_len = len;
         *new_data = out;
+        if (memo != NULL) (*ti)->Deallocate(ti, memo);
     } else {
         at = -1;
     }

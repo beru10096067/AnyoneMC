@@ -1,6 +1,10 @@
 package tinymemo;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+//#if >=1.20.5
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectListIterator;
+//#endif
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -40,10 +44,13 @@ final class Minds {
         boolean[] active, running, plain;
         int[] lacking;
 
+//#if >=26.1
+        void own(Brain b) { for (Object s : b.memories.values()) ((Slot) s).tiny$set(this); }
+//#endif
         void build(Brain b) {
             List<BehaviorControl> l = new ArrayList<>();
             List<Activity> a = new ArrayList<>();
-            for (Object m : b.f_21845_.values()) for (Object e : ((Map) m).entrySet()) {
+            for (Object m : b.availableBehaviorsByPriority.values()) for (Object e : ((Map) m).entrySet()) {
                 Map.Entry<Activity, Set<BehaviorControl>> x = (Map.Entry) e;
                 for (BehaviorControl c : x.getValue()) {
                     l.add(c);
@@ -58,15 +65,18 @@ final class Minds {
             plain = new boolean[n];
             lacking = new int[n];
             for (int i = 0; i < n; i++) {
-                active[i] = b.f_21850_.contains(activity[i]);
-                running[i] = all[i].m_22536_() == Behavior.Status.RUNNING;
+                active[i] = b.activeActivities.contains(activity[i]);
+                running[i] = all[i].getStatus() == Behavior.Status.RUNNING;
                 plain[i] = all[i] instanceof Behavior && !OWN_MEMORIES.get(all[i].getClass());
             }
+//#if >=26.1
+            own(b);
+//#endif
             known = true;
         }
     }
 
-    private static final ClassValue<Boolean> OWN_MEMORIES = Memo.overriding(Behavior.class, "m_22543_");
+    private static final ClassValue<Boolean> OWN_MEMORIES = Memo.overriding(Behavior.class, "net/minecraft/world/entity/ai/behavior/Behavior#hasRequiredMemories");
 
     static OfBrain of(Brain b) {
         Slot s = (Slot) b;
@@ -79,6 +89,14 @@ final class Minds {
         OfBrain o = (OfBrain) ((Slot) b).tiny$get();
         if (o != null) o.known = false;
     }
+
+//#if >=26.1
+    /** 記憶の1つが書き換わる直前 */
+    static void slotSet(Object slot, Object value) {
+        OfBrain o = (OfBrain) ((Slot) slot).tiny$get();
+        if (o != null && ((net.minecraft.world.entity.ai.memory.MemorySlot<?>) slot).hasValue() != (value != null)) o.memories++;
+    }
+//#endif
 
     static Object remember(Map m, Object key, Object value, Object brain) {
         Object old = m.put(key, value);
@@ -97,27 +115,27 @@ final class Minds {
             Memo.mismatch(Memo.BRAIN, e);
             o.build(b);
         }
-        long time = level.m_46467_();
+        long time = level.getGameTime();
         BehaviorControl[] all = o.all;
         for (int i = 0; i < all.length; i++) {
             // 途中で予定が変わったら、元と同じく、残りは新しい予定で判断する
             if (!o.known && !restart(o, b, all)) return true;
-            if (!o.active[i] || o.running[i] && all[i].m_22536_() != Behavior.Status.STOPPED) continue;
+            if (!o.active[i] || o.running[i] && all[i].getStatus() != Behavior.Status.STOPPED) continue;
             if (o.lacking[i] == o.memories) {
-                if (Memo.sample(Memo.BRAIN) && (all[i].m_22536_() != Behavior.Status.STOPPED || ((Behavior) all[i]).m_22543_(e))) Memo.mismatch(Memo.BRAIN, all[i]);
+                if (Memo.sample(Memo.BRAIN) && (all[i].getStatus() != Behavior.Status.STOPPED || ((Behavior) all[i]).hasRequiredMemories(e))) Memo.mismatch(Memo.BRAIN, all[i]);
                 continue;
             }
             BehaviorControl c = all[i];
-            if (c.m_22536_() != Behavior.Status.STOPPED) { o.running[i] = true; continue; }
+            if (c.getStatus() != Behavior.Status.STOPPED) { o.running[i] = true; continue; }
             if (o.plain[i]) {
                 int v = o.memories;
-                if (!((Behavior) c).m_22543_(e)) {
+                if (!((Behavior) c).hasRequiredMemories(e)) {
                     o.lacking[i] = v;
                     continue;
                 }
             }
-            c.m_22554_(level, e, time);
-            if (o.known) o.running[i] = c.m_22536_() == Behavior.Status.RUNNING;
+            c.tryStart(level, e, time);
+            if (o.known) o.running[i] = c.getStatus() == Behavior.Status.RUNNING;
         }
         return true;
     }
@@ -131,6 +149,9 @@ final class Minds {
     private static boolean same(OfBrain o, Brain b) {
         OfBrain x = new OfBrain();
         x.build(b);
+//#if >=26.1
+        o.own(b);
+//#endif
         if (!Arrays.equals(x.all, o.all) || !Arrays.equals(x.active, o.active)) return false;
         // 止まったものに「動いている」の印が残るのは構わない（使う前に確かめる）。逆は困る
         for (int i = 0; i < x.running.length; i++) if (x.running[i] && !o.running[i]) return false;
@@ -148,7 +169,7 @@ final class Minds {
         int at = -1;
         ObjectArrayList<BehaviorControl> more = null;
         for (int i = 0; i < running.length; i++) if (running[i]) {
-            if (all[i].m_22536_() != Behavior.Status.RUNNING) { running[i] = false; continue; }
+            if (all[i].getStatus() != Behavior.Status.RUNNING) { running[i] = false; continue; }
             if (first == null) { first = all[i]; at = i; }
             else {
                 if (more == null) more = new ObjectArrayList<>();
@@ -156,24 +177,29 @@ final class Minds {
             }
         }
         if (first == null) return true;
-        long time = level.m_46467_();
-        first.m_22558_(level, e, time);
-        if (first.m_22536_() != Behavior.Status.RUNNING) running[at] = false;
+        long time = level.getGameTime();
+        first.tickOrStop(level, e, time);
+        if (first.getStatus() != Behavior.Status.RUNNING) running[at] = false;
         // 残りの「止まった」は、次の回の上の確認で消える
-        if (more != null) for (int i = 0; i < more.size(); i++) more.get(i).m_22558_(level, e, time);
+        if (more != null) for (int i = 0; i < more.size(); i++) more.get(i).tickOrStop(level, e, time);
         return true;
     }
 
     // ---- ゾンビや動物など（GoalSelector） ----
 
     /** 中身が変わったことが分かる、行動の一覧 */
+//#if <1.20.5
     static final class Goals extends LinkedHashSet<WrappedGoal> {
+//#else
+    static final class Goals extends ObjectLinkedOpenHashSet<WrappedGoal> {
+//#endif
         transient int version;
         transient OfGoals known;
 
         @Override public boolean add(WrappedGoal g) { version++; return super.add(g); }
         @Override public boolean remove(Object g) { version++; return super.remove(g); }
         @Override public void clear() { version++; super.clear(); }
+//#if <1.20.5
         @Override public Iterator<WrappedGoal> iterator() {
             Iterator<WrappedGoal> i = super.iterator();
             return new Iterator<>() {
@@ -182,6 +208,25 @@ final class Minds {
                 @Override public void remove() { version++; i.remove(); }
             };
         }
+//#else
+        @Override public boolean addAndMoveToFirst(WrappedGoal g) { version++; return super.addAndMoveToFirst(g); }
+        @Override public boolean addAndMoveToLast(WrappedGoal g) { version++; return super.addAndMoveToLast(g); }
+        @Override public WrappedGoal removeFirst() { version++; return super.removeFirst(); }
+        @Override public WrappedGoal removeLast() { version++; return super.removeLast(); }
+        @Override public ObjectListIterator<WrappedGoal> iterator() { return watch(super.iterator()); }
+        @Override public ObjectListIterator<WrappedGoal> iterator(WrappedGoal from) { return watch(super.iterator(from)); }
+        private ObjectListIterator<WrappedGoal> watch(ObjectListIterator<WrappedGoal> i) {
+            return new ObjectListIterator<>() {
+                @Override public boolean hasNext() { return i.hasNext(); }
+                @Override public WrappedGoal next() { return i.next(); }
+                @Override public boolean hasPrevious() { return i.hasPrevious(); }
+                @Override public WrappedGoal previous() { return i.previous(); }
+                @Override public int nextIndex() { return i.nextIndex(); }
+                @Override public int previousIndex() { return i.previousIndex(); }
+                @Override public void remove() { version++; i.remove(); }
+            };
+        }
+//#endif
     }
 
     static final class OfGoals {
@@ -201,7 +246,7 @@ final class Minds {
 
     private static final byte DYNAMIC = (byte) 0x80;
     private static final Goal.Flag[] FLAGS = Goal.Flag.values();
-    private static final ClassValue<Boolean> OWN_FLAGS = Memo.overriding(Goal.class, "m_7684_");
+    private static final ClassValue<Boolean> OWN_FLAGS = Memo.overriding(Goal.class, "net/minecraft/world/entity/ai/goal/Goal#getFlags");
     private static final ClassValue<Boolean> OWN_WRAPPER = new ClassValue<>() {
         @Override protected Boolean computeValue(Class<?> c) { return c != WrappedGoal.class; }
     };
@@ -211,7 +256,11 @@ final class Minds {
     static void flagsChanged() { flagsVersion++; }
 
     static Set<WrappedGoal> goalSet(Set<WrappedGoal> s) {
+//#if <1.20.5
         if (s.getClass() != LinkedHashSet.class) return s;
+//#else
+        if (s.getClass() != ObjectLinkedOpenHashSet.class) return s;
+//#endif
         Goals g = new Goals();
         g.addAll(s);
         return g;
@@ -220,7 +269,7 @@ final class Minds {
     static void goalRan(WrappedGoal g) {
         Link l = (Link) ((Slot) g).tiny$get();
         if (l == null) return;
-        if (g.m_7620_()) l.of.running |= l.bit;
+        if (g.isRunning()) l.of.running |= l.bit;
         else l.of.running &= ~l.bit;
     }
 
@@ -231,7 +280,7 @@ final class Minds {
     }
 
     private static OfGoals of(GoalSelector g) {
-        if (!(g.f_25345_ instanceof Goals s)) return null;
+        if (!(g.availableGoals instanceof Goals s)) return null;
         OfGoals o = s.known;
         if (o != null && o.version == s.version && o.flagsAt == flagsVersion) return o.all == null ? null : o;
         o = new OfGoals();
@@ -244,19 +293,19 @@ final class Minds {
         for (int i = 0; i < all.length; i++) {
             if (OWN_WRAPPER.get(all[i].getClass())) return null;
             ((Slot) all[i]).tiny$set(new Link(o, 1L << i));
-            if (all[i].m_7620_()) o.running |= 1L << i;
-            o.flags[i] = OWN_FLAGS.get(all[i].m_26015_().getClass()) ? DYNAMIC : (byte) mask(all[i].m_7684_());
+            if (all[i].isRunning()) o.running |= 1L << i;
+            o.flags[i] = OWN_FLAGS.get(all[i].getGoal().getClass()) ? DYNAMIC : (byte) mask(all[i].getFlags());
         }
         o.all = all;
         return o;
     }
 
-    private static int flags(OfGoals o, int i) { return o.flags[i] == DYNAMIC ? mask(o.all[i].m_7684_()) : o.flags[i]; }
+    private static int flags(OfGoals o, int i) { return o.flags[i] == DYNAMIC ? mask(o.all[i].getFlags()) : o.flags[i]; }
 
     private static boolean right(OfGoals o) {
         for (int i = 0; i < o.all.length; i++) {
-            if (o.all[i].m_7620_() != ((o.running >>> i & 1) != 0)) return false;
-            if (o.flags[i] != DYNAMIC && o.flags[i] != mask(o.all[i].m_7684_())) return false;
+            if (o.all[i].isRunning() != ((o.running >>> i & 1) != 0)) return false;
+            if (o.flags[i] != DYNAMIC && o.flags[i] != mask(o.all[i].getFlags())) return false;
         }
         return true;
     }
@@ -267,38 +316,52 @@ final class Minds {
         if (o == null) return false;
         if (Memo.sample(Memo.GOALS) && !right(o)) {
             Memo.mismatch(Memo.GOALS, g);
-            ((Goals) g.f_25345_).version++;
+            ((Goals) g.availableGoals).version++;
             return false;
         }
         WrappedGoal[] all = o.all;
-        int off = g.f_25347_.isEmpty() ? 0 : mask(g.f_25347_);
+        int off = g.disabledFlags.isEmpty() ? 0 : mask(g.disabledFlags);
         for (long left = o.running; left != 0; left &= left - 1) {
             int i = Long.numberOfTrailingZeros(left);
-            if ((o.running >>> i & 1) != 0 && ((off != 0 && (flags(o, i) & off) != 0) || !all[i].m_8045_())) all[i].m_8041_();
+            if ((o.running >>> i & 1) != 0 && ((off != 0 && (flags(o, i) & off) != 0) || !all[i].canContinueToUse())) all[i].stop();
         }
-        Map<Goal.Flag, WrappedGoal> locks = g.f_25344_;
+        Map<Goal.Flag, WrappedGoal> locks = g.lockedFlags;
         int locked = 0;
         if (!locks.isEmpty()) for (Goal.Flag f : FLAGS) {
             WrappedGoal x = locks.get(f);
             if (x == null) continue;
-            if (x.m_7620_()) locked |= 1 << f.ordinal();
+            if (x.isRunning()) locked |= 1 << f.ordinal();
             else locks.remove(f);
         }
+        WrappedGoal last = null;
         next:
-        for (int i = 0; i < all.length; i++) {
+        for (int i = 0; ; i++) {
+            if (o.version != ((Goals) g.availableGoals).version) {
+                // 途中で行動が足されたり消されたりした。元の処理と同じく、いまの並びの続きから見る
+                o = of(g);
+                if (o == null) {
+                    g.tickRunningGoals(true);
+                    return true;
+                }
+                all = o.all;
+                int k = last == null ? -1 : Arrays.asList(all).indexOf(last);
+                if (k >= 0) i = k + 1;
+            }
+            if (i >= all.length) break;
+            last = all[i];
             if ((o.running >>> i & 1) != 0) continue;
             int mine = flags(o, i);
             if ((mine & off) != 0) continue;
             for (int m = mine & locked; m != 0; m &= m - 1)
-                if (!locks.get(FLAGS[Integer.numberOfTrailingZeros(m)]).m_26002_(all[i])) continue next;
-            if (!all[i].m_8036_()) continue;
+                if (!locks.get(FLAGS[Integer.numberOfTrailingZeros(m)]).canBeReplacedBy(all[i])) continue next;
+            if (!all[i].canUse()) continue;
             for (int m = mine; m != 0; m &= m - 1) {
                 Goal.Flag f = FLAGS[Integer.numberOfTrailingZeros(m)];
                 WrappedGoal x = locks.put(f, all[i]);
-                if (x != null) x.m_8041_();
+                if (x != null) x.stop();
             }
             locked |= mine;
-            all[i].m_8056_();
+            all[i].start();
         }
         run(o, true);
         return true;
@@ -317,7 +380,7 @@ final class Minds {
         for (long left; i < 64 && (left = o.running >>> i) != 0; i++) {
             i += Long.numberOfTrailingZeros(left);
             WrappedGoal g = o.all[i];
-            if (every || g.m_183429_()) g.m_8037_();
+            if (every || g.requiresUpdateEveryTick()) g.tick();
         }
     }
 }

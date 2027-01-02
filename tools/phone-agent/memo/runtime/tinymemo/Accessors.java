@@ -8,6 +8,10 @@ public final class Accessors {
         Optional<?> tiny$load(long section);
         Object tiny$height();
     }
-    public interface Entities { Object tiny$entities(); }
+    public interface Entities {
+        Object tiny$entities();
+        /** 体が分かれていて別に管理されるエンティティがいないか */
+        boolean tiny$whole();
+    }
     public interface Sections { Object tiny$sections(); }
 }

@@ -28,16 +28,20 @@ class ServerRulesTest {
     }
 
     @Test
-    fun `同じ計算の省略は Forge 1_20_1 だけに付ける`() {
-        assertTrue(PhoneAgent.usesMemo(InstanceConfig("a", "forge", "1.20.1")))
-        assertFalse(PhoneAgent.usesMemo(InstanceConfig("a", "forge", "1.21.1")))
-        assertFalse(PhoneAgent.usesMemo(InstanceConfig("a", "vanilla", "1.20.1")))
+    fun `計算の使い回しは、部品に表がある版と種類だけに付ける`() {
+        val jar = File(tmp.root, "m.jar")
+        ZipOutputStream(jar.outputStream()).use { it.putNextEntry(ZipEntry("v/1.21.1/fabric.txt")) }
+        val cfg = InstanceConfig("a", "fabric", "1.21.1")
+        assertTrue(PhoneAgent.knowsMemo(jar, cfg))
+        assertFalse(PhoneAgent.knowsMemo(jar, cfg.copy(typeKey = "forge")))
+        assertFalse(PhoneAgent.knowsMemo(jar, cfg.copy(mcVersion = "1.21")))
+        assertEquals(listOf("-agentpath:/a/p.so=/a/m.jar", "-Danyone.memo=1.21.1,fabric"), PhoneAgent.memoArgs(File("/a/p.so"), File("/a/m.jar"), cfg))
     }
 
-    @Test fun `地形の部品は対応する種類と版だけに付ける`() {
-        for (type in listOf("vanilla", "fabric", "forge", "neoforge")) assertTrue(PhoneAgent.usesTerrain(InstanceConfig("a", type, "1.20.1"), 17))
-        for (type in listOf("paper", "purpur", "folia", "gale")) assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", type, "1.20.1"), 17))
-        assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", "vanilla", "1.16.5"), 11))
+    @Test fun `版ごとの部品は対応する種類と版だけに付ける`() {
+        for (type in listOf("vanilla", "fabric", "forge", "neoforge")) assertTrue(PhoneAgent.usesParts(InstanceConfig("a", type, "1.20.1"), 17))
+        for (type in listOf("paper", "purpur", "folia", "gale")) assertFalse(PhoneAgent.usesParts(InstanceConfig("a", type, "1.20.1"), 17))
+        assertFalse(PhoneAgent.usesParts(InstanceConfig("a", "vanilla", "1.16.5"), 11))
         val jar = File(tmp.root, "t.jar")
         ZipOutputStream(jar.outputStream()).use { it.putNextEntry(ZipEntry("1.21.1/targets.txt")) }
         assertTrue(PhoneAgent.knows(jar, "1.21.1"))

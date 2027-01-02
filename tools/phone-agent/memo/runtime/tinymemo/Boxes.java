@@ -1,3 +1,4 @@
+//#if >=1.18
 package tinymemo;
 
 import java.util.ArrayList;
@@ -82,7 +83,7 @@ final class Boxes {
     /** 確認用: 元の探し方と、同じ相手が同じ順に見つかるか */
     boolean right(EntitySection<?> s, AABB q) {
         List<Object> had = new ArrayList<>(), has = new ArrayList<>();
-        s.getEntities().forEach(e -> { if (e.getBoundingBox().intersects(q)) had.add(e); });
+        s.getEntities().forEach(e -> { if (((Entity) e).getBoundingBox().intersects(q)) had.add(e); });
         near(q, e -> {
             has.add(e);
 //#if >=1.19.3
@@ -92,3 +93,4 @@ final class Boxes {
         return had.size() == has.size() && java.util.stream.IntStream.range(0, had.size()).allMatch(i -> had.get(i) == has.get(i));
     }
 }
+//#endif

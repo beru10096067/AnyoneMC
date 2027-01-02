@@ -85,6 +85,10 @@ object LaunchArgs {
         return pb
     }
 
+    /** Paper と Purpur の 1.17 は、Java 17 では「16 まで」と言って起動をやめる。動くことは確かめてあるので、この確認だけを外す */
+    internal fun javaCheck(cfg: InstanceConfig): List<String> =
+        if (cfg.mcVersion == "1.17" && cfg.type in setOf(ServerType.PAPER, ServerType.PURPUR)) listOf("-DPaper.IgnoreJavaVersion=true") else emptyList()
+
     private fun jvmArgs(jreHome: File, cfg: InstanceConfig, instanceDir: File): List<String> {
         val java = File(jreHome, "bin/java").absolutePath
         runCatching { File(instanceDir, "tmp").mkdirs() }
@@ -118,6 +122,7 @@ object LaunchArgs {
         // 关键：崩溃报告直接写进实例目录，否则默认落在工作目录/未知位置
         args += "-XX:ErrorFile=${File(instanceDir, "hs_err_%p.log").absolutePath}"
         args += LegacyServer.jvmArgs(cfg, instanceDir)
+        args += javaCheck(cfg)
         // 服务端自带的 JNA 是 glibc 版，Android 上一定加载失败；若实例目录里有 bionic 版
         // jnidispatch（由 JnaCompat 准备），让它优先被加载，oshi 才能正常工作。
         val jnaLib = File(instanceDir, "jna/libjnidispatch.so")

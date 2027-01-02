@@ -18,6 +18,7 @@ public final class MemoPack {
     static String[][] renames;
     /** Forge などが元のクラスを変えている所の指紋。「版 種類 省略 クラス メソッド」→ 指紋 */
     static final Map<String, String> loaders = new HashMap<>();
+    static final Set<String> PAPER = Set.of("collide", "entities", "poi", "spawn", "tick", "chunks", "walls", "boxes", "items", "sync");
     static final Map<Path, Object> written = new ConcurrentHashMap<>();
     static Path home, out;
 
@@ -32,12 +33,16 @@ public final class MemoPack {
             if (f.length > 2) loaders.put(String.join(" ", f[0], f[1], f[2], f[3], f[4]), f[5]);
         }
         boolean bad = false;
+        Set<String> built = new HashSet<>();
         for (String l : Files.readAllLines(Path.of(a[0]))) {
             if (l.isBlank() || l.startsWith("#")) continue;
             String v = l.split(" ")[0];
+            built.add(v);
             try { System.out.println(v + ": " + one(v, Path.of(a[2], v), sorts.getOrDefault(v, Set.of()))); }
             catch (Exception e) { bad = true; System.out.println(v + ": 失敗 " + e); if (Boolean.getBoolean("trace")) e.printStackTrace(); }
         }
+        // 使われなかった行は、guards.txt の書き方が変わって、Forge などで省略が黙って止まる印
+        for (String k : loaders.keySet()) if (built.contains(k.split(" ")[0])) { bad = true; System.out.println("使われない行: " + k); }
         if (bad) System.exit(1);
     }
 
@@ -74,12 +79,12 @@ public final class MemoPack {
             try (var libs = Files.list(in.resolve("libs"))) { libs.forEach(l -> cp.append(File.pathSeparator).append(l)); }
             StringWriter log = new StringWriter();
             JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
-            if (!javac.getTask(log, null, null, List.of("-nowarn", "-Xlint:none", "-Xmaxerrs", "1000", "--release", "17", "-proc:none", "-encoding", "UTF-8", "-g:none", "-cp", cp.toString(), "-d", tmp.resolve("cls").toString()), null,
+            if (!javac.getTask(log, null, null, List.of("-nowarn", "-Xlint:none", "-Xmaxerrs", "1000", "--release", "17", "-proc:none", "-XDstringConcat=inline", "-encoding", "UTF-8", "-g:none", "-cp", cp.toString(), "-d", tmp.resolve("cls").toString()), null,
                 javac.getStandardFileManager(null, null, null).getJavaFileObjects(src.toArray(new File[0]))).call()) throw new IOException(log.toString());
-            try (var l = Files.list(tmp.resolve("cls/tinymemo"))) { for (Path p : l.toList()) runtime.put("tinymemo/" + p.getFileName().toString().replace(".class", ""), Files.readAllBytes(p)); }
+            try (var l = Files.list(tmp.resolve("cls/tinymemo"))) { for (Path p : l.toList()) runtime.put("tinymemo/" + p.getFileName().toString().replace(".class", ""), Pack.older(version, "1.17") ? Down.down(Files.readAllBytes(p)) : Files.readAllBytes(p)); }
         } finally { Pack.delete(tmp); }
 
-        List<String[]> guards = new ArrayList<>();
+        List<String[]> base = new ArrayList<>(), guards = base;
         for (String l : fill(Files.readString(home.resolve("guards.txt")), version).split("\n")) if (!l.isBlank() && !l.startsWith("#") && !l.startsWith("//")) guards.add(l.split(" "));
         for (String[] g : guards) if (!named.containsKey(g[1])) throw new IllegalStateException("クラスが無い: " + String.join(" ", g));
 
@@ -104,12 +109,14 @@ public final class MemoPack {
             kinds.put("intermediary", Pack.then(back, Pack.tiny(Files.readAllLines(in.resolve("intermediary.tiny")))));
             if (Files.exists(in.resolve("srg.tsrg"))) kinds.put("srg", Pack.then(back, Pack.srg(Files.readAllLines(in.resolve("srg.tsrg")), moj)));
         }
+        if (Files.exists(in.resolve("spigot.tiny"))) kinds.put("spigot", Pack.tiny(Files.readAllLines(in.resolve("spigot.tiny"))));
         Set<String> all = new TreeSet<>(sorts);
         all.add("vanilla"); all.add("fabric");
         for (String sort : all) {
             String kind = plain ? "mojang" : switch (sort) {
                 case "vanilla" -> "official";
                 case "fabric" -> "intermediary";
+                case "paper", "purpur" -> Pack.older(version, "1.20.5") ? "spigot" : "mojang";
                 case "forge" -> Pack.older(version, "1.20.5") ? "srg" : "mojang";
                 default -> Pack.older(version, "1.20.2") ? "srg" : "mojang";
             };
@@ -117,14 +124,17 @@ public final class MemoPack {
             tinymemo.Names names = rec.table(to);
             Pack.Mapper mapper = new Pack.Mapper(to, tree, null);
             Map<String, byte[]> real = new HashMap<>();
-            for (String[] g : guards) real.computeIfAbsent(g[1], c -> Pack.map(named.get(c), mapper, false));
+            for (String[] g : base) real.computeIfAbsent(g[1], c -> Pack.map(named.get(c), mapper, false));
             tinymemo.Patcher.use(names);
+            // Paper が作り直している所は、Paper に任せる
+            Set<String> skip = sort.equals("paper") || sort.equals("purpur") ? PAPER : Set.of();
+            guards = base.stream().filter(g -> !skip.contains(g[0])).toList();
             Map<String, byte[]> patched = new HashMap<>();
             Map<String, String> prints = tryAll(guards, real, patched);
             if (sort.equals("vanilla") && Boolean.getBoolean("check")) check(obf, patched, runtime, names, in.resolve("libs"));
             StringBuilder v = new StringBuilder("n " + store("n", text(names.map)) + "\nr " + r);
             for (String[] g : guards) {
-                String key = g[0] + " " + g[1] + " " + g[2], other = loaders.get(version + " " + sort + " " + key);
+                String key = g[0] + " " + g[1] + " " + g[2], other = loaders.remove(version + " " + sort + " " + key);
                 v.append("\ng ").append(key).append(' ').append(g.length > 3 ? g[3] : other != null ? other : prints.get(key));
             }
             Path f = out.resolve("v").resolve(version).resolve(sort + ".txt"); Files.createDirectories(f.getParent());
@@ -259,7 +269,7 @@ public final class MemoPack {
             for (String c : up(tree, o)) if (tree.get(c).members().containsKey(k)) {
                 String x = to.m.get(c + " " + k);
                 if (x != null) return x;
-                lost |= to.lost.contains(c + " " + k);
+                lost |= to.lost.containsKey(c + " " + k);
             }
             if (lost) throw new IllegalStateException("対応表に無い: " + m);
             return null;

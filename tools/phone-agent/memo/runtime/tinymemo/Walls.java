@@ -60,7 +60,11 @@ final class Walls {
             k = VARIES;
             if (Memo.fixedShape(b)) {
                 VoxelShape s = b.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+//#if <1.16
+                k = s.isEmpty() ? EMPTY : new Fixed(s); // 立方体だけを別に扱う近道は、1.16 から
+//#else
                 k = s == Shapes.block() ? CUBE : s.isEmpty() ? EMPTY : new Fixed(s);
+//#endif
             }
             slot.tiny$set(k);
         }
@@ -68,7 +72,7 @@ final class Walls {
     }
 
     /** 隣のマスまではみ出す形か、動いているピストン。1つもない区画では、外側1マスを見なくてよい */
-    static boolean wide(BlockState b) { return b.hasLargeCollisionShape() || b.is(Blocks.MOVING_PISTON); }
+    static boolean wide(BlockState b) { return b.hasLargeCollisionShape() || b.getBlock() == Blocks.MOVING_PISTON; }
 
     private static int floor(double d) { return (int) Math.floor(d); }
 
@@ -99,10 +103,10 @@ final class Walls {
             LevelChunk chunk = l.getChunkSource().getChunkNow(cx + i, cz + k);
             if (chunk == null) return false;
             LevelChunkSection[] all = chunk.getSections();
-            int min = chunk.getMinSection();
+            int min = Memo.bottom(chunk);
             for (int j = 0; j <= h; j++) {
                 int s = cy + j - min;
-                LevelChunkSection found = s < 0 || s >= all.length || all[s].hasOnlyAir() ? null : all[s];
+                LevelChunkSection found = s < 0 || s >= all.length || Memo.empty(all[s]) ? null : all[s];
                 sections[(j * SPAN + k) * SPAN + i] = found;
                 if (found == null) continue;
                 any = true;
@@ -123,7 +127,7 @@ final class Walls {
                 if (s == null) continue;
                 BlockState state = s.getBlockState(x & 15, y & 15, z & 15);
                 Object kind = kind(state);
-                if (kind == EMPTY || type == 1 && !state.hasLargeCollisionShape() || type == 2 && !state.is(Blocks.MOVING_PISTON)) continue;
+                if (kind == EMPTY || type == 1 && !state.hasLargeCollisionShape() || type == 2 && state.getBlock() != Blocks.MOVING_PISTON) continue;
                 VoxelShape shape;
                 if (kind == CUBE) shape = Shapes.block();
                 else if (kind instanceof Fixed k) {
@@ -141,10 +145,13 @@ final class Walls {
                     if (context == null) context = e == null ? CollisionContext.empty() : CollisionContext.of(e);
                     shape = state.getCollisionShape(l, pos.set(x, y, z), context);
                 }
+//#if >=1.16
                 if (shape == Shapes.block()) {
                     if (!q.intersects(x, y, z, x + 1.0, y + 1.0, z + 1.0)) continue;
                     add(x, y, z, null, x, y, z, x + 1.0, y + 1.0, z + 1.0);
-                } else {
+                } else
+//#endif
+                {
                     if (shape.isEmpty()) continue;
                     shape = shape.move(x, y, z);
                     if (self == null) self = Shapes.create(q);
@@ -191,6 +198,130 @@ final class Walls {
         return by;
     }
 
+//#if <1.18
+    /** 段差を登る分まで含めて、動ける量。元の計算に任せるべきなら null。up は登れる高さ（地面にいなければ、落ちて止まったときだけ登る） */
+    static Vec3 walk(Level l, Entity e, Vec3 m, AABB b, float up) {
+        if (busy || Memo.special(e) || l.isDebug()) return null;
+        busy = true;
+        try {
+            Vec3 r = go(l, e, m, b);
+            if (r == null || !(up > 0) || !(e.onGround || m.y != r.y && m.y < 0) || m.x == r.x && m.z == r.z) return r;
+            Vec3 best = go(l, e, new Vec3(m.x, up, m.z), b);
+            if (best == null) return null;
+            Vec3 rise = go(l, e, new Vec3(0, up, 0), b.expandTowards(m.x, 0, m.z));
+            if (rise == null) return null;
+            if (rise.y < up) {
+                Vec3 k = go(l, e, new Vec3(m.x, 0, m.z), b.move(rise));
+                if (k == null) return null;
+                k = k.add(rise);
+                if (far(k) > far(best)) best = k;
+            }
+            if (!(far(best) > far(r))) return r;
+            Vec3 down = go(l, e, new Vec3(0, -best.y + m.y, 0), b.move(best));
+            return down == null ? null : best.add(down);
+        } finally {
+            done();
+        }
+    }
+
+    private static double far(Vec3 v) { return v.x * v.x + v.z * v.z; }
+
+    /** 1回分。元の計算は、2方向以上に動くときは壁を全部集めてから、1方向だけなら近い側から順に見ていく */
+    private static Vec3 go(Level l, Entity e, Vec3 m, AABB b) {
+        double x = m.x, y = m.y, z = m.z;
+        me[0] = b.minX; me[1] = b.minY; me[2] = b.minZ; me[3] = b.maxX; me[4] = b.maxY; me[5] = b.maxZ;
+        mine = null;
+        if ((x == 0 ? 1 : 0) + (y == 0 ? 1 : 0) + (z == 0 ? 1 : 0) >= 2) {
+            int a = y != 0 ? 1 : x != 0 ? 0 : z != 0 ? 2 : -1;
+            if (a < 0) return new Vec3(x, y, z);
+            double d = line(l, e, a, a == 0 ? x : a == 1 ? y : z);
+            return Double.isNaN(d) ? null : new Vec3(a == 0 ? d : x, a == 1 ? d : y, a == 2 ? d : z);
+        }
+        done();
+        busy = true;
+        if (!find(l, e, b.expandTowards(m), false)) return null;
+        if (y != 0 && (y = first(1, y)) != 0) shift(1, y);
+        boolean zFirst = Math.abs(x) < Math.abs(z);
+        if (zFirst && z != 0 && (z = first(2, z)) != 0) shift(2, z);
+        if (x != 0) {
+            x = first(0, x);
+            if (!zFirst && x != 0) shift(0, x);
+        }
+        if (!zFirst && z != 0) z = first(2, z);
+        return new Vec3(x, y, z);
+    }
+
+    /** 元の計算では、壁の前にワールドの端が必ず1つ入っているので、ごくわずかな動きは 0 になる */
+    private static double first(int a, double by) { return Math.abs(by) < TINY ? 0 : collide(a, by); }
+
+    private static final int[] cell = new int[3];
+    private static final double[] near = new double[6];
+
+    /** a の向きだけに動く。元の計算に任せるべきなら NaN */
+    private static double line(Level l, Entity e, int a, double by) {
+        if (me[3] - me[0] < 1e-6 || me[4] - me[1] < 1e-6 || me[5] - me[2] < 1e-6) return by;
+        if (Math.abs(by) < TINY) return 0;
+        int b = (a + 1) % 3, c = (a + 2) % 3;
+        int b0 = floor(me[b] - TINY) - 1, b1 = floor(me[b + 3] + TINY) + 1, c0 = floor(me[c] - TINY) - 1, c1 = floor(me[c + 3] + TINY) + 1;
+        double low = me[a] - TINY, high = me[a + 3] + TINY;
+        boolean up = by > 0;
+        int from = up ? floor(me[a + 3] - TINY) - 1 : floor(me[a] + TINY) + 1, to = last(by, low, high);
+        LevelChunk chunk = null;
+        int cx = 0, cz = 0;
+        CollisionContext context = null;
+        for (int k = from; up ? k <= to : k >= to; k += up ? 1 : -1) for (int i = b0; i <= b1; i++) for (int j = c0; j <= c1; j++) {
+            int type = (i == b0 || i == b1 ? 1 : 0) + (j == c0 || j == c1 ? 1 : 0) + (k == from || k == to ? 1 : 0);
+            if (type == 3) continue;
+            cell[a] = k; cell[b] = i; cell[c] = j;
+            int x = cell[0], y = cell[1], z = cell[2];
+            if (chunk == null || x >> 4 != cx || z >> 4 != cz) {
+                chunk = l.getChunkSource().getChunkNow(cx = x >> 4, cz = z >> 4);
+                if (chunk == null) return Double.NaN;
+            }
+            LevelChunkSection[] all = chunk.getSections();
+            int s = (y >> 4) - Memo.bottom(chunk);
+            if (s < 0 || s >= all.length || Memo.empty(all[s])) continue;
+            BlockState state = all[s].getBlockState(x & 15, y & 15, z & 15);
+            Object kind = kind(state);
+            if (kind == EMPTY || type == 1 && !state.hasLargeCollisionShape() || type == 2 && state.getBlock() != Blocks.MOVING_PISTON) continue;
+            if (kind == CUBE || kind instanceof Fixed f && f.box) by = one(a, b, c, x, y, z, kind == CUBE ? UNIT : ((Fixed) kind).at, by);
+            else {
+                VoxelShape shape;
+                if (kind instanceof Fixed f) shape = f.shape;
+                else {
+                    if (context == null) context = CollisionContext.of(e);
+                    shape = state.getCollisionShape(l, pos.set(x, y, z), context);
+                }
+                by = shape.collide(AXES[a], new AABB(me[0] - x, me[1] - y, me[2] - z, me[3] - x, me[4] - y, me[5] - z), by);
+            }
+            if (Math.abs(by) < TINY) return 0;
+            to = last(by, low, high);
+        }
+        return by;
+    }
+
+    private static final double[] UNIT = {0, 0, 0, 1, 1, 1};
+
+    private static int last(double by, double low, double high) { return by > 0 ? floor(high + by) + 1 : floor(low + by) - 1; }
+
+    /** ブロックの中の座標で、箱1つとぶつかるまでの距離 */
+    private static double one(int a, int b, int c, int x, int y, int z, double[] r, double by) {
+        double[] q = near;
+        q[0] = me[0] - x; q[1] = me[1] - y; q[2] = me[2] - z; q[3] = me[3] - x; q[4] = me[4] - y; q[5] = me[5] - z;
+        if (!(q[b] + TINY < r[b + 3] && q[b + 3] - TINY >= r[b] && q[c] + TINY < r[c + 3] && q[c + 3] - TINY >= r[c])) return by;
+        if (by > 0) {
+            if (q[a + 3] - TINY < r[a]) {
+                double gap = r[a] - q[a + 3];
+                if (gap >= -TINY) return Math.min(by, gap);
+            }
+        } else if (q[a] + TINY >= r[a + 3]) {
+            double gap = r[a + 3] - q[a];
+            if (gap <= TINY) return Math.max(by, gap);
+        }
+        return by;
+    }
+
+//#else
     /** 動ける量。元の計算に任せるべきなら null */
     static Vec3 move(Level l, Entity e, Vec3 m, AABB b) {
         if (busy) return null;
@@ -221,6 +352,7 @@ final class Walls {
         }
     }
 
+//#endif
     /** 箱に触れる壁があれば 1、なければ 0、元の計算に任せるべきなら -1 */
     static int any(Level l, Entity e, AABB b) {
         if (busy) return -1;
@@ -232,6 +364,7 @@ final class Walls {
         }
     }
 
+//#if >=1.18
     /** 足元で一番近いブロック。元の計算に任せるべきなら null */
     static Optional<BlockPos> support(Level l, Entity e, AABB b) {
         if (busy) return null;
@@ -258,6 +391,7 @@ final class Walls {
         return 0;
     }
 
+//#endif
     private static void done() {
         for (int i = 0; i < n; i++) other[i] = null;
         mine = null;

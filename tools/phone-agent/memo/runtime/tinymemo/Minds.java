@@ -273,11 +273,13 @@ final class Minds {
         else l.of.running &= ~l.bit;
     }
 
-    private static int mask(EnumSet<Goal.Flag> s) {
+    static int mask(EnumSet<Goal.Flag> s) {
         int m = 0;
         for (Goal.Flag f : s) m |= 1 << f.ordinal();
         return m;
     }
+
+    private static int mask(WrappedGoal g) { return ((Accessors.Flags) g).tiny$flags(); }
 
     private static OfGoals of(GoalSelector g) {
         if (!(g.availableGoals instanceof Goals s)) return null;
@@ -294,18 +296,18 @@ final class Minds {
             if (OWN_WRAPPER.get(all[i].getClass())) return null;
             ((Slot) all[i]).tiny$set(new Link(o, 1L << i));
             if (all[i].isRunning()) o.running |= 1L << i;
-            o.flags[i] = OWN_FLAGS.get(all[i].getGoal().getClass()) ? DYNAMIC : (byte) mask(all[i].getFlags());
+            o.flags[i] = OWN_FLAGS.get(all[i].getGoal().getClass()) ? DYNAMIC : (byte) mask(all[i]);
         }
         o.all = all;
         return o;
     }
 
-    private static int flags(OfGoals o, int i) { return o.flags[i] == DYNAMIC ? mask(o.all[i].getFlags()) : o.flags[i]; }
+    private static int flags(OfGoals o, int i) { return o.flags[i] == DYNAMIC ? mask(o.all[i]) : o.flags[i]; }
 
     private static boolean right(OfGoals o) {
         for (int i = 0; i < o.all.length; i++) {
             if (o.all[i].isRunning() != ((o.running >>> i & 1) != 0)) return false;
-            if (o.flags[i] != DYNAMIC && o.flags[i] != mask(o.all[i].getFlags())) return false;
+            if (o.flags[i] != DYNAMIC && o.flags[i] != mask(o.all[i])) return false;
         }
         return true;
     }
@@ -320,7 +322,7 @@ final class Minds {
             return false;
         }
         WrappedGoal[] all = o.all;
-        int off = g.disabledFlags.isEmpty() ? 0 : mask(g.disabledFlags);
+        int off = ((Accessors.Flags) g).tiny$flags();
         for (long left = o.running; left != 0; left &= left - 1) {
             int i = Long.numberOfTrailingZeros(left);
             if ((o.running >>> i & 1) != 0 && ((off != 0 && (flags(o, i) & off) != 0) || !all[i].canContinueToUse())) all[i].stop();
@@ -340,7 +342,11 @@ final class Minds {
                 // 途中で行動が足されたり消されたりした。元の処理と同じく、いまの並びの続きから見る
                 o = of(g);
                 if (o == null) {
+//#if <1.18
+                    g.getRunningGoals().forEach(WrappedGoal::tick);
+//#else
                     g.tickRunningGoals(true);
+//#endif
                     return true;
                 }
                 all = o.all;
@@ -380,7 +386,11 @@ final class Minds {
         for (long left; i < 64 && (left = o.running >>> i) != 0; i++) {
             i += Long.numberOfTrailingZeros(left);
             WrappedGoal g = o.all[i];
+//#if <1.18
+            g.tick();
+//#else
             if (every || g.requiresUpdateEveryTick()) g.tick();
+//#endif
         }
     }
 }

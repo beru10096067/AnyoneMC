@@ -23,3 +23,11 @@
 <1.18.2 net.minecraft.tags.TagKey; net.minecraft.tags.Tag;
 <1.18.2 (TagKey<Fluid>) (net.minecraft.tags.Tag<Fluid>)
 <1.18.2 .distToCenterSqr(e.position()) .distSqr(e.position(),true)
+<1.16 block.state.BlockBehaviour$BlockStateBase block.state.BlockState
+<1.16 block/state/BlockBehaviour$BlockStateBase block/state/BlockState
+<1.16 block/state/BlockBehaviour block/Block
+<1.16 l.isDebug() (l.getGeneratorType() == net.minecraft.world.level.LevelType.DEBUG_ALL_BLOCK_STATES)
+<1.16 availableBehaviorsByPriority availableGoalsByPriority
+<1.15 net/minecraft/world/level/CollisionGetter net/minecraft/world/level/LevelReader
+<1.16.2 Entity#canBeCollidedWith Entity#getCollideBox
+<1.16.2 Entity#canCollideWith Entity#getCollideAgainstBox

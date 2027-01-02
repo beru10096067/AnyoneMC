@@ -39,9 +39,15 @@ class ServerRulesTest {
     }
 
     @Test fun `版ごとの部品は対応する種類と版だけに付ける`() {
-        for (type in listOf("vanilla", "fabric", "forge", "neoforge")) assertTrue(PhoneAgent.usesParts(InstanceConfig("a", type, "1.20.1"), 17))
-        for (type in listOf("paper", "purpur", "folia", "gale")) assertFalse(PhoneAgent.usesParts(InstanceConfig("a", type, "1.20.1"), 17))
-        assertFalse(PhoneAgent.usesParts(InstanceConfig("a", "vanilla", "1.16.5"), 11))
+        for (type in listOf("vanilla", "fabric", "forge", "neoforge")) {
+            assertTrue(PhoneAgent.usesTerrain(InstanceConfig("a", type, "1.20.1"), 17))
+            assertTrue(PhoneAgent.usesMemo(InstanceConfig("a", type, "1.16.5")))
+        }
+        for (type in listOf("paper", "purpur", "folia", "gale")) {
+            assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", type, "1.20.1"), 17))
+            assertEquals(type == "paper" || type == "purpur", PhoneAgent.usesMemo(InstanceConfig("a", type, "1.20.1")))
+        }
+        assertFalse(PhoneAgent.usesTerrain(InstanceConfig("a", "vanilla", "1.16.5"), 11))
         val jar = File(tmp.root, "t.jar")
         ZipOutputStream(jar.outputStream()).use { it.putNextEntry(ZipEntry("1.21.1/targets.txt")) }
         assertTrue(PhoneAgent.knows(jar, "1.21.1"))
@@ -276,6 +282,8 @@ class ServerRulesTest {
         val agent = LaunchArgs.build(File("/jre"), InstanceConfig("a", "paper", "1.20.1"), tmp.root, jar, listOf(LaunchArgs.agent(File("/a/lib.so"), File("/a/memo.jar"))))
         assertTrue(agent.indexOf("-agentpath:/a/lib.so=/a/memo.jar") in 1 until agent.indexOf("-jar"))
         assertEquals(listOf("-jar", jar.absolutePath, "nogui"), paper.takeLast(3))
+        for ((type, version, skips) in listOf(Triple("paper", "1.17", true), Triple("purpur", "1.17", true), Triple("paper", "1.17.1", false), Triple("vanilla", "1.17", false)))
+            assertEquals(skips, "-DPaper.IgnoreJavaVersion=true" in LaunchArgs.build(File("/jre"), InstanceConfig("a", type, version), tmp.root, jar))
     }
 
     @Test fun `forge log lines are understood`() {
